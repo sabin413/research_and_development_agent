@@ -1,0 +1,1 @@
+Found 87 valid snapshots (phi[x=0] >= 0.99) spanning t = 4.76 to t = 34. The interface position x_f ranged from 2.06 to 7.1 over this window, and the qualitative behavior observed is: monotonically advancing but slowing down (consistent with diffusive, decelerating front growth).

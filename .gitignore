@@ -1,0 +1,19 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.env
+*.egg-info/
+dist/
+build/
+.DS_Store
+
+# runtime artifacts written by running the pipeline from the repo root
+/checkpoints.sqlite
+/pipeline_log.md
+/report.md
+/simulation_code.py
+/plot_code.py
+/plots/
+/test_plots/
+/logs/

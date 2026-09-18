@@ -1,0 +1,1 @@
+A power-law fit interface_position = a * t^b was performed using 98 valid snapshots (t in [5.6, 187]). The fitted parameters are a = 0.384, b = 0.5257. A value of b near 0.5 would indicate classical diffusive (Stefan-like) sqrt(t) front scaling; the computed b differs from 0.5 by 0.02574.
