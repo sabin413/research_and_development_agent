@@ -56,12 +56,14 @@ from dotenv import load_dotenv
 from anthropic import Anthropic
 
 load_dotenv()
-api_key = os.getenv("ANTHROPIC_API_KEY")
+# All agents go through NASA's AskSage proxy instead of Anthropic's API directly.
+NASA_CHAT_BASE_URL = "https://api.asksage.ai.nasa.gov/server/anthropic"
+api_key = os.getenv("NASA_CHAT_API_KEY")
 
 if not api_key:
-    raise RuntimeError("ANTHROPIC_API_KEY is missing")
+    raise RuntimeError("NASA_CHAT_API_KEY is missing")
 
-client = Anthropic()
+client = Anthropic(api_key=api_key, base_url=NASA_CHAT_BASE_URL)
 
 def extract_text(response) -> str:
     """Return the first text block's content from a Messages API response.

@@ -1,7 +1,8 @@
 # Lessons on Building a Reliable Agentic Science Pipeline
 
-Notes from building `solver.ipynb`: a LangGraph pipeline of ~13 Claude agents that
-formulates, solves, verifies, plots, and writes up a numerical PDE (a coupled
+Notes from building `solver.py` (originally developed as the notebook `solver.ipynb`): a
+LangGraph pipeline of 11 Claude agents, 2 code-execution nodes and 2 human review gates
+that formulates, solves, verifies, plots, and writes up a numerical PDE (a coupled
 Stefan-problem-like solidification model). This document captures what actually broke,
 why, and what general principle each failure points to — plus a closing section on
 important lessons that weren't learned from this project but matter for building
@@ -104,17 +105,57 @@ interface position" computed the same thing the same way. Anything that feels
 self-evident to a domain expert is usually underspecified for an LLM to implement
 identically, twice, independently.
 
+### Verify under the settings the results will actually be produced with
+
+In the 2026-12-08 run, the judge passed the solver and explicitly flagged one "dormant"
+bug: when the Picard iteration fails to converge, the solver halves its time step but
+still labels the step as a full `dt`. The judge showed it never fired during testing, and
+that was true: the tests ran high-λ cases with the default `max_picard=50`. The plotting
+stage then called the solver with `max_picard=5`, the value Agent 6 had chosen as a test
+parameter, and the bug fired for every λ ≥ 5, corrupting three of the five plots. A
+passing verification only covers the settings it was run with. A latent bug that a
+reviewer flags should be fixed, not waived because it did not trigger this time, and any
+later stage that changes solver settings is running unverified code.
+
+### "Defensive" generated code that guesses at an interface can be worse than code that trusts it
+
+The first plotting code in that run looked up the solver's output columns
+case-insensitively, to be robust to naming. The columns were `x, t, T, phi`, so
+lowercase `t` (time) and uppercase `T` (temperature) collided, and time and temperature
+were swapped in every plot. Nothing crashed; four plots were simply empty. The fix was to
+state the exact output contract (column names, case-sensitive) and have the code use it
+directly. When the interface is known, tell the model what it is rather than leaving it
+to write heuristics that guess.
+
+### A review loop can only fix what it can route back to
+
+Plot review can only send work back to the plotting agent. When the human reviewer
+spotted that the solver itself was wrong at high λ, the only option inside the run was a
+workaround in the plotting code (force `max_picard=50`); the solver bug stayed in place.
+Each review gate needs a path back to every stage whose errors it is able to see, or it
+needs to stop the run and say so, rather than quietly working around the problem.
+
+### The final writer needs to be told what was a workaround
+
+The report writer described the clock bug as "fixed" and claimed the plots used a
+sufficiently large domain. Neither was true: the bug was only avoided, and the plots used
+the short `L=5` domain the tests had flagged as too small. The writer saw the feedback
+history and summarized it optimistically. Whatever produces the final write-up needs an
+explicit, structured list of open issues and workarounds, and its claims about the
+process need the same human check as its claims about the science.
+
 ### Net takeaway
 
 No single safeguard here was sufficient by itself. Reliability came from layering
 several partially-redundant checks — raw-data grounding, vision grounding, per-item
-fault isolation, symmetric adaptive search, honest self-reporting of limitations, and
-cheap pre-flight validation — because each one only catches a specific failure mode.
+fault isolation, symmetric adaptive search, honest self-reporting of limitations,
+cheap pre-flight validation, and human review gates — because each one only catches a
+specific failure mode.
 
 ## Other important lessons for reliable agentic systems, not learned from this project
 
 This project never got large enough, ran long enough, or handled untrusted-enough input
-to surface these — but they matter for taking an agentic system like this from a
+to surface most of these — but they matter for taking an agentic system like this from a
 personal notebook to something shared or production-grade.
 
 - **Sandbox untrusted code execution.** Every solver/test/plot node here runs
@@ -175,8 +216,10 @@ personal notebook to something shared or production-grade.
   than usual" after the fact. A production system needs structured tracing (e.g.
   something like LangSmith or an equivalent) with per-node latency/cost/outcome metrics.
 
-- **Keep a human in the loop for consequential scientific claims.** This pipeline is
-  good at catching internal inconsistency and honestly reporting when a result is
-  inconclusive — but nothing here substitutes for a domain expert reviewing a scientific
-  conclusion before it's trusted for anything that matters. Agentic self-verification
-  raises confidence; it doesn't replace expert sign-off for real decisions.
+- **Keep a human in the loop for consequential scientific claims.** The pipeline now has
+  two human gates, one after the solver is judged correct and one after the plots are
+  made, and in the 2026-12-08 run the plot gate caught a solver bug that every automated
+  check had passed. The final report is still not gated, though, and it contained
+  overstated claims that had to be corrected by hand. Agentic self-verification raises
+  confidence; it doesn't replace expert sign-off on the final conclusions before they
+  are trusted for anything that matters.

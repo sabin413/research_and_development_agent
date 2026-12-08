@@ -1,14 +1,21 @@
 # research-and-development-agent
 
-An agentic LangGraph pipeline of ~13 Claude-agent nodes that formulates,
-researches, discretizes, solves, verifies, and reports on a numerical PDE
-problem end-to-end. See `LESSONS.md` for the design notes and `examples/`
-for a full finished run (solver code, plots, and the generated report).
+An agentic LangGraph pipeline that formulates, researches, discretizes, solves, verifies, plots and reports on a numerical PDE problem end to end. It has 15 nodes: 11 Claude agents, 2 nodes that run the generated code, and 2 human review steps where you approve or reject the work.
+
+See `examples/` for a full finished run (solver code, plots and the generated report).
+
+## Documentation
+
+| File | Contents |
+|---|---|
+| [`RUNNING.md`](RUNNING.md) | How to run the pipeline, resume from a checkpoint, and answer the human review prompts |
+| [`VERIFICATION.md`](VERIFICATION.md) | How the correctness of the generated solver and of the plots is checked |
+| [`LESSONS.md`](LESSONS.md) | Design notes: what broke while building the pipeline, and why |
 
 ## Requirements
 
 - Python 3.11+
-- An [Anthropic API key](https://console.anthropic.com/settings/keys)
+- An API key for NASA's AskSage proxy (`NASA_CHAT_API_KEY`). `solver.py` sends every agent's request through this proxy. To use Anthropic's API directly instead, see [Using Anthropic's API directly](#using-anthropics-api-directly).
 
 ## Installation
 
@@ -26,7 +33,7 @@ for a full finished run (solver code, plots, and the generated report).
    source .venv/bin/activate
    ```
 
-3. Install the package (and its dependencies) into that environment:
+3. Install the package and its dependencies into that environment:
 
    ```bash
    pip install -e .
@@ -36,25 +43,36 @@ for a full finished run (solver code, plots, and the generated report).
 
    ```bash
    cp .env.example .env
-   # then edit .env and set ANTHROPIC_API_KEY=sk-ant-...
+   # then edit .env and set NASA_CHAT_API_KEY=...
    ```
+
+   `.env` can be in the repo root or in any folder above it.
 
 ## How to run it
 
-With the virtual environment activated:
+From the repo root, with the virtual environment activated:
 
 ```bash
-python -m research_and_development_agent.solver
+python -u -m research_and_development_agent.solver
 ```
 
-This runs the full pipeline end-to-end against the PDE problem defined near
-the top of `src/research_and_development_agent/solver.py`
-(`problem_statement`) — edit that string to point the pipeline at a
-different problem.
+Run it in an interactive terminal: the pipeline stops twice and waits for you to type an answer, once to approve the solver and once to approve the plots. A full run takes about an hour. [`RUNNING.md`](RUNNING.md) explains what to answer at each prompt and how to resume a run that stopped partway through.
 
-A run writes `simulation_code.py`, `plot_code.py`, `report.md`,
-`pipeline_log.md`, `checkpoints.sqlite`, and the `plots/` / `test_plots/`
-directories into your current working directory. Progress is checkpointed to
-`checkpoints.sqlite` after every step, so if a run is interrupted (crash,
-API outage, killed process), simply re-running the same command resumes from
-the last completed step instead of starting over.
+The problem being solved is the `problem_statement` string near the top of `src/research_and_development_agent/solver.py`. Edit that string to point the pipeline at a different problem.
+
+A run writes `simulation_code.py`, `plot_code.py`, `report.md`, `pipeline_log.md`, `checkpoints.sqlite`, and the `plots/` and `test_plots/` folders into the current folder. Progress is saved to `checkpoints.sqlite` after every step, so if a run is interrupted (crash, API outage, killed process), running the same command again resumes from the last completed step instead of starting over.
+
+## Using Anthropic's API directly
+
+The API client is set up near the top of `src/research_and_development_agent/solver.py`:
+
+```python
+NASA_CHAT_BASE_URL = "https://api.asksage.ai.nasa.gov/server/anthropic"
+api_key = os.getenv("NASA_CHAT_API_KEY")
+...
+client = Anthropic(api_key=api_key, base_url=NASA_CHAT_BASE_URL)
+```
+
+To call Anthropic's API directly, read `ANTHROPIC_API_KEY` instead, create the client with `client = Anthropic()`, and set `ANTHROPIC_API_KEY=sk-ant-...` in `.env`.
+
+`test_api_key.py` is a quick check that your NASA key works: it lists the models the proxy offers and sends two short prompts.
