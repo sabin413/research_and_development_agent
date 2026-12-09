@@ -35,11 +35,23 @@ Things to know:
 
 - **Run it from the repo root.** All outputs are written to the current folder, and `.gitignore` only covers them there.
 - **Use a normal interactive terminal.** The two review steps call `input()` and wait for you to type. Do not run it in the background (`&`, `nohup`) or with input redirected from a file: the review step will crash with `EOFError`.
-- **A full run takes about an hour**, longer if the judge sends work back. To keep it alive if you close the terminal window, run it inside `tmux` or `screen`. On a Mac, prefix the command with `caffeinate -i` so the laptop does not sleep mid-run.
+- **A full run takes about an hour**, longer if the judge sends work back. On a Mac, prefix the command with `caffeinate -i` so the laptop does not sleep mid-run:
+
+  ```bash
+  caffeinate -i python -u -m research_and_development_agent.solver
+  ```
+
+  `caffeinate` stops the Mac from sleeping only while the pipeline is running, then lets it sleep normally again. To keep the run alive if you close the terminal window, also run it inside `tmux` or `screen`.
 - **To keep a copy of the console output**, pipe it through `tee`. The prompts still work because your keyboard input is not redirected:
 
   ```bash
   python -u -m research_and_development_agent.solver 2>&1 | tee run.log
+  ```
+
+  The two combine, which is the usual way to start a full run:
+
+  ```bash
+  caffeinate -i python -u -m research_and_development_agent.solver 2>&1 | tee run.log
   ```
 
 The problem being solved is the `problem_statement` string near the top of `src/research_and_development_agent/solver.py`.
@@ -52,8 +64,42 @@ The problem being solved is the `problem_statement` string near the top of `src/
 | `plots/` | Diagnostic plots, with `*_notes.txt` files holding the numbers computed at run time |
 | `test_plots/` | Plots made by the verification tests |
 | `simulation_code.py`, `plot_code.py` | The generated solver and plotting code |
-| `pipeline_log.md` | Every step's output in one file, written even if the run is not verified |
+| `pipeline_log.md` | Every step's output in one file, written even if the run is not verified. Ends with a **RUN SUMMARY** (see below) |
+| `runs/<thread_id>/calls.jsonl` | One line per Claude call: node, model, time taken, tokens, why it stopped, and any error |
 | `checkpoints.sqlite` | Saved progress, used for resuming |
+
+### Run summary and call log
+
+Every Claude call is recorded in `runs/<thread_id>/calls.jsonl`, one JSON record per line. The thread ID is printed at the start of the run (`Logging every Claude call to ...`). Each record holds:
+
+| Field | Meaning |
+|---|---|
+| `ts` | When the call finished (UTC) |
+| `node`, `model` | Which agent made the call, and on which model |
+| `retry_count`, `plot_retry_count` | Which solver and plot retry round it belonged to |
+| `seconds` | How long the call took |
+| `stop_reason` | Why the model stopped: `end_turn` is normal; `max_tokens` means it ran out of room and the output may be cut off |
+| `input_tokens`, `output_tokens`, `cache_*_input_tokens` | Tokens used |
+| `max_tokens` | The output limit set for that call |
+| `request_id` | The API request ID, for reporting a problem. `null` if the proxy does not pass it through |
+| `error` | The error message if the call failed, otherwise `null` |
+
+If a call stops on `max_tokens`, the console also prints a line starting with `!!!` naming the node.
+
+You rarely need to open the file yourself. At the end of each run, the **RUN SUMMARY** section of `pipeline_log.md` turns it into a table with one row per agent: calls, time spent waiting on Claude, input and output tokens, the largest output against its limit, limit hits and errors, plus a totals row. Below the table, it lists the judge's verdict for each verification round, for example:
+
+```
+1. INCORRECT, sent back to `generate_code_node`
+2. CORRECT
+```
+
+To explore the raw log yourself, load it with pandas:
+
+```python
+import pandas as pd
+df = pd.read_json("runs/<thread_id>/calls.jsonl", lines=True)
+print(df.groupby("node")[["seconds", "input_tokens", "output_tokens"]].sum())
+```
 
 ## 3. Restarting from a checkpoint
 
@@ -80,6 +126,8 @@ This covers API errors, network drops, crashes, a closed terminal or Ctrl+C. Two
 - **The interrupted node runs again from its start.** Checkpoints are saved only between nodes, so any partial work inside that node is lost and its API call is repeated.
 - **If you stopped at a review prompt, you will be asked again.** The review node is the pending node, so it runs again and shows you the same prompt.
 
+The resumed run keeps adding to the same `calls.jsonl`, so the run summary covers the whole run, including the calls made before the interruption.
+
 Do not edit `problem_statement` before resuming. Any change, even a single space, produces a new thread ID, and the run starts over from the beginning.
 
 ### Starting fresh
@@ -91,6 +139,10 @@ mv checkpoints.sqlite checkpoints.sqlite.bak
 ```
 
 Moving it rather than deleting it lets you go back to the old run if you need to. Changing `problem_statement` also starts a fresh run, under a new thread ID, without touching the old one.
+
+A fresh run of the same `problem_statement` uses the same thread ID, and so the same `runs/<thread_id>/` folder. The script renames the previous call log to `calls.<timestamp>.jsonl` before starting, so the new run summary covers only the new run and the old log is kept.
+
+Reusing a finished run makes no API calls, so its summary shows only what was already in `calls.jsonl`. A run that finished before call logging was added has no call log, and its summary shows only the verification rounds.
 
 ### Limits of resuming
 
@@ -185,6 +237,8 @@ Each time you reject the solver, the retry counter that the judge's limit uses a
 | I want to... | Do this |
 |---|---|
 | Run the pipeline | `python -u -m research_and_development_agent.solver` from the repo root |
+| Run it on a Mac without it sleeping, and keep a console log | `caffeinate -i python -u -m research_and_development_agent.solver 2>&1 \| tee run.log` |
+| See what each agent cost and how long it took | The **RUN SUMMARY** at the end of `pipeline_log.md` |
 | Continue after a crash or Ctrl+C | Run the same command again |
 | Start over | `mv checkpoints.sqlite checkpoints.sqlite.bak`, then run |
 | Solve a different problem | Edit `problem_statement` in `solver.py`, then run |

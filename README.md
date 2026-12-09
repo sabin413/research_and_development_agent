@@ -60,7 +60,7 @@ Run it in an interactive terminal: the pipeline stops twice and waits for you to
 
 The problem being solved is the `problem_statement` string near the top of `src/research_and_development_agent/solver.py`. Edit that string to point the pipeline at a different problem.
 
-A run writes `simulation_code.py`, `plot_code.py`, `report.md`, `pipeline_log.md`, `checkpoints.sqlite`, and the `plots/` and `test_plots/` folders into the current folder. Progress is saved to `checkpoints.sqlite` after every step, so if a run is interrupted (crash, API outage, killed process), running the same command again resumes from the last completed step instead of starting over.
+A run writes `simulation_code.py`, `plot_code.py`, `report.md`, `pipeline_log.md`, `checkpoints.sqlite`, and the `plots/`, `test_plots/` and `runs/` folders into the current folder. `runs/<thread_id>/calls.jsonl` records every Claude call (node, model, time taken, tokens, why it stopped), and `pipeline_log.md` ends with a summary table built from it: time and tokens per agent, and the judge's verdict for each round. Progress is saved to `checkpoints.sqlite` after every step, so if a run is interrupted (crash, API outage, killed process), running the same command again resumes from the last completed step instead of starting over.
 
 ## Using Anthropic's API directly
 
