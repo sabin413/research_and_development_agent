@@ -620,6 +620,10 @@ def choose_test_parameters_node(state: SimulationState) -> dict:
 
                 Prior knowledge: {state["prior_knowledge"]}
 
+                Generated solver code (the PARAMETERS dict below is passed directly as
+                solve(**PARAMETERS), so it must match this function's signature):
+                {state["code"]}
+
                 For each free parameter:
                 1. Explain its physical or mathematical meaning within this problem.
                 2. State the range of values that would be reasonable given that meaning.
@@ -628,12 +632,24 @@ def choose_test_parameters_node(state: SimulationState) -> dict:
                    decouple the equations or trivialize the dynamics, and avoid extreme values
                    that stress numerical stability).
 
-                On the very last line, report all recommended parameter values in exactly this
-                format, with no other text on that line, using valid Python dict syntax with
-                parameter names as keys and plain numeric literals as values (e.g. 3.14159,
-                NOT an expression like np.pi -- no function calls, no arithmetic, no numpy/math
-                references):
-                PARAMETERS = {{"name": value, ...}}{feedback_block(state)}"""
+                On the very last line, report the recommended values in exactly this format,
+                with no other text on that line, using valid Python dict syntax:
+                PARAMETERS = {{"name": value, ...}}
+
+                Rules for that dict:
+                - Every key must be a keyword argument of `solve()` in the code above, spelled
+                  exactly as in its signature (for example, if the signature says `lam`, write
+                  "lam", not "lambda" or "λ"). Before writing the line, compare each key against
+                  the signature. Write "PARAMETERS =" only once, on that final line -- no
+                  drafts or earlier versions of it in your reasoning, since the first one found
+                  is the one used.
+                - Include only arguments `solve()` actually accepts. Descriptive choices that are
+                  not arguments (a relaxation factor the code hard-codes, a scheme name) belong in
+                  your reasoning above, not in the dict.
+                - Give values for the physical parameter(s) and for any numerical arguments
+                  (grid size, time step, end time, tolerances) that a sanity-check run needs.
+                - Values are plain numeric literals (e.g. 3.14159, NOT an expression like np.pi):
+                  no function calls, no arithmetic, no numpy/math references.{feedback_block(state)}"""
             }
         ]
     )
@@ -784,7 +800,11 @@ def generate_test_code_node(state: SimulationState) -> dict:
                 Requirements:
                 1. Define a function `run_tests(solve, params)` where `solve` is the solver
                    function (already defined, do not redefine it) and `params` is a dict of
-                   the free parameter values to use as the baseline test case.
+                   the baseline parameter values to use as the test case. Before calling
+                   `solve`, check that every key of `params` is an argument of `solve`'s
+                   signature; if a key is spelled differently (e.g. "lambda" vs `lam`), map it
+                   to the signature's name explicitly rather than passing the dict through
+                   unchanged.
                 2. The function must run each verification strategy above, calling `solve`
                    as needed (e.g. at different resolutions, or with modified parameters for
                    limiting cases), and return a dict mapping each check's name to a dict with
