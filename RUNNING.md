@@ -64,13 +64,19 @@ The problem being solved is the `problem_statement` string near the top of `src/
 | `plots/` | Diagnostic plots, with `*_notes.txt` files holding the numbers computed at run time |
 | `test_plots/` | Plots made by the verification tests |
 | `simulation_code.py`, `plot_code.py` | The generated solver and plotting code |
-| `pipeline_log.md` | Every step's output in one file, written even if the run is not verified. Ends with **HUMAN REVIEWS** and a **RUN SUMMARY** (see below) |
+| `runs/<thread_id>/history.md` | **The step-by-step log.** Every node's output, written the moment it finishes: each agent's full reasoning, every version of the code, each verifier verdict, and your review decisions with your comments. Retries, crashes and resumes are all kept, in order. Ends with the **RUN SUMMARY** (see below) |
 | `runs/<thread_id>/calls.jsonl` | One line per Claude call: node, model, time taken, tokens, why it stopped, and any error |
 | `checkpoints.sqlite` | Saved progress, used for resuming |
 
+### Step-by-step log
+
+`runs/<thread_id>/history.md` is the full record of how a run went. Each node gets a heading with the time it finished, followed by everything it produced. Nothing is overwritten: if the judge sends work back, the rejected version and the judge's reasoning stay in the file above the new attempt. A run that stops (a crash, Ctrl+C, an API error) ends with a `Run stopped` line naming the error, and when you resume, a `Run resumed` heading marks where it picks up. Because each step is written as it finishes, you can follow a run live with `tail -f runs/<thread_id>/history.md`.
+
+Your reviews appear in it like any other step: `human_review_node` and `human_plot_review_node` entries show `Human reviewer approved ...`, or your rejection with your full comment (and, for the solver, the stage you sent it back to).
+
 ### Run summary and call log
 
-Every Claude call is recorded in `runs/<thread_id>/calls.jsonl`, one JSON record per line. The thread ID is printed at the start of the run (`Logging every Claude call to ...`). Each record holds:
+Every Claude call is recorded in `runs/<thread_id>/calls.jsonl`, one JSON record per line. The thread ID is printed at the start of the run (`Logging every step to ...`). Each record holds:
 
 | Field | Meaning |
 |---|---|
@@ -86,7 +92,7 @@ Every Claude call is recorded in `runs/<thread_id>/calls.jsonl`, one JSON record
 
 If a call stops on `max_tokens`, the console also prints a line starting with `!!!` naming the node.
 
-You rarely need to open the file yourself. At the end of each run, the **RUN SUMMARY** section of `pipeline_log.md` turns it into a table with one row per agent: calls, time spent waiting on Claude, input and output tokens, the largest output against its limit, limit hits and errors, plus a totals row. Below the table, it lists the judge's verdict for each verification round, for example:
+You rarely need to open the file yourself. At the end of each run, the **RUN SUMMARY**, printed to the console and added to the end of `history.md`, turns it into a table with one row per agent: calls, time spent waiting on Claude, input and output tokens, the largest output against its limit, limit hits and errors, plus a totals row. Below the table, it lists the judge's verdict for each verification round, for example:
 
 ```
 1. INCORRECT, sent back to `generate_code_node`
@@ -94,16 +100,6 @@ You rarely need to open the file yourself. At the end of each run, the **RUN SUM
 ```
 
 If you rejected the solver at the review prompt, that round is marked `INCORRECT (human reviewer), sent back to ...`, so it is not mistaken for the judge's verdict.
-
-Just above the summary, the **HUMAN REVIEWS** section lists every decision you made at the two review prompts, in order, with your full comment for each rejection. For example:
-
-```
-1. Human reviewer approved the solver.
-2. Human reviewer rejected these plots: Plots run to t≈24.6 with L=5, ...
-3. Human reviewer approved the plots.
-```
-
-The other sections of `pipeline_log.md` show only each field's final value, so this is the only place your review history is kept. (The PLOT FEEDBACK step, for example, shows `(none)` after you approve the plots, because approving clears it.)
 
 To explore the raw log yourself, load it with pandas:
 
@@ -138,7 +134,7 @@ This covers API errors, network drops, crashes, a closed terminal or Ctrl+C. Two
 - **The interrupted node runs again from its start.** Checkpoints are saved only between nodes, so any partial work inside that node is lost and its API call is repeated.
 - **If you stopped at a review prompt, you will be asked again.** The review node is the pending node, so it runs again and shows you the same prompt.
 
-The resumed run keeps adding to the same `calls.jsonl`, so the run summary covers the whole run, including the calls made before the interruption.
+The resumed run keeps adding to the same `history.md` and `calls.jsonl`, so both cover the whole run, including everything before the interruption.
 
 Do not edit `problem_statement` before resuming. Any change, even a single space, produces a new thread ID, and the run starts over from the beginning.
 
@@ -152,9 +148,9 @@ mv checkpoints.sqlite checkpoints.sqlite.bak
 
 Moving it rather than deleting it lets you go back to the old run if you need to. Changing `problem_statement` also starts a fresh run, under a new thread ID, without touching the old one.
 
-A fresh run of the same `problem_statement` uses the same thread ID, and so the same `runs/<thread_id>/` folder. The script renames the previous call log to `calls.<timestamp>.jsonl` before starting, so the new run summary covers only the new run and the old log is kept.
+A fresh run of the same `problem_statement` uses the same thread ID, and so the same `runs/<thread_id>/` folder. The script renames the previous logs to `history.<timestamp>.md` and `calls.<timestamp>.jsonl` before starting, so the new files cover only the new run and the old ones are kept.
 
-Reusing a finished run makes no API calls, so its summary shows only what was already in `calls.jsonl`. A run that finished before call logging was added has no call log, and its summary shows only the verification rounds.
+Reusing a finished run makes no API calls and adds nothing to `history.md`; it only prints the summary again. A run that finished before the step log was added has no `history.md`.
 
 ### Limits of resuming
 
@@ -250,7 +246,8 @@ Each time you reject the solver, the retry counter that the judge's limit uses a
 |---|---|
 | Run the pipeline | `python -u -m research_and_development_agent.solver` from the repo root |
 | Run it on a Mac without it sleeping, and keep a console log | `caffeinate -i python -u -m research_and_development_agent.solver 2>&1 \| tee run.log` |
-| See what each agent cost and how long it took | The **RUN SUMMARY** at the end of `pipeline_log.md` |
+| See what each agent cost and how long it took | The **RUN SUMMARY** at the end of `runs/<thread_id>/history.md` |
+| See exactly what every agent and reviewer said, in order | `runs/<thread_id>/history.md` |
 | Continue after a crash or Ctrl+C | Run the same command again |
 | Start over | `mv checkpoints.sqlite checkpoints.sqlite.bak`, then run |
 | Solve a different problem | Edit `problem_statement` in `solver.py`, then run |

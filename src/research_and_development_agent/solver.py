@@ -45,7 +45,8 @@ Two design choices worth knowing before reading further:
 
 Run this file directly (`python solver.py`) to execute the pipeline end-to-end for
 `problem_statement` below. Outputs land in simulation_code.py, plot_code.py, report.md,
-pipeline_log.md, and the plots/ and test_plots/ directories.
+and the plots/ and test_plots/ directories; runs/<thread_id>/history.md logs every step's
+output (agents and human reviews) as it happens.
 """
 
 # In[1]:
@@ -2009,8 +2010,39 @@ app = graph.compile(checkpointer=checkpointer)
 
 THREAD_ID = hashlib.sha256(problem_statement.encode("utf-8")).hexdigest()[:16]
 config = {"configurable": {"thread_id": THREAD_ID}}
-CALL_LOG_PATH = Path("runs") / THREAD_ID / "calls.jsonl"
-print(f"Logging every Claude call to {CALL_LOG_PATH}")
+RUN_DIR = Path("runs") / THREAD_ID
+CALL_LOG_PATH = RUN_DIR / "calls.jsonl"
+HISTORY_PATH = RUN_DIR / "history.md"
+print(f"Logging every step to {HISTORY_PATH} and every Claude call to {CALL_LOG_PATH}")
+
+
+def run_and_log(graph_input):
+    """Run (or resume) the graph, appending each node's output to HISTORY_PATH the moment
+    that node finishes -- every agent, code run and human review, retries included, in
+    the order they happened. A crash still leaves everything up to it in the file."""
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    with open(HISTORY_PATH, "a") as f:
+        f.write(f"\n# Run {'resumed' if graph_input is None else 'started'} "
+                f"{datetime.now():%Y-%m-%d %H:%M:%S}\n")
+        try:
+            for update in app.stream(graph_input, config=config, stream_mode="updates"):
+                for node, output in update.items():
+                    f.write(f"\n## {node}  ({datetime.now():%H:%M:%S})\n\n")
+                    output = output or {}
+                    other = {str(v) for k, v in output.items() if k != "messages"}
+                    for field, value in output.items():
+                        # Agents return their text twice (own field + messages): show it once.
+                        if field == "messages":
+                            if all(str(m) in other for m in value):
+                                continue
+                            value = "\n\n".join(str(m) for m in value)
+                        f.write(f"**{field}:**\n\n{value}\n\n")
+                    f.flush()
+        except BaseException as e:
+            f.write(f"\n## Run stopped  ({datetime.now():%H:%M:%S}): {type(e).__name__}: {e}\n")
+            raise
+    return app.get_state(config).values
+
 
 existing = app.get_state(config)
 
@@ -2030,7 +2062,7 @@ if existing.next:
         f"Resuming checkpointed run (thread {THREAD_ID}); "
         f"pending node(s): {existing.next} -- skipping already-completed nodes."
     )
-    result = app.invoke(None, config=config)
+    result = run_and_log(None)
 elif existing.values:
     print(
         f"Found a COMPLETED checkpointed run for this exact problem text (thread "
@@ -2040,61 +2072,24 @@ elif existing.values:
     result = existing.values
 else:
     print(f"No checkpoint found for this problem; starting a fresh run (thread {THREAD_ID}).")
-    # Same problem text after deleting the checkpoint DB -> same THREAD_ID -> same call log.
-    # Set the old log aside so the run summary below covers only this run's calls.
-    if CALL_LOG_PATH.exists():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        archived = CALL_LOG_PATH.with_name(f"calls.{stamp}.jsonl")
-        CALL_LOG_PATH.rename(archived)
-        print(f"Moved the previous run's call log to {archived}")
-    result = app.invoke(initial_state, config=config)
-
-_log_entries = []
-
-def print_step(title, content):
-    print("\n" + "=" * 70)
-    print(title)
-    print("=" * 70)
-    print(content)
-    _log_entries.append((title, content))
-
-print_step("PROBLEM STATEMENT", result["problem"])
-print_step("STEP 1 - FORMULATION", result["formulation"])
-print_step("STEP 2 - PRIOR KNOWLEDGE", result["prior_knowledge"])
-print_step("STEP 3 - STRATEGY", result["strategy"])
-print_step("STEP 4 - DISCRETIZATION", result["discritized"])
-print_step("STEP 5 - SOLVER CODE", result["code"])
-print_step("STEP 6 - PARAMETER REASONING", result["parameter_reasoning"])
-print_step("STEP 6b - TEST PARAMETERS (chosen)", result["test_parameters"])
-print_step("STEP 6c - TEST PARAMETERS ERROR (if any)", result["test_parameters_error"] or "(none)")
-print_step("STEP 7 - TEST STRATEGY", result["test_strategy"])
-print_step("STEP 8 - TEST CODE", result["test_code"])
-print_step("STEP 9 - TEST RESULTS", result["test_results"])
-print_step("STEP 9a - SOLVER CODE EXECUTION ERROR (if any)", result["code_execution_error"] or "(none)")
-print_step("STEP 9b - TEST EXECUTION ERROR (if any)", result["test_execution_error"] or "(none)")
-print_step("STEP 9c - VERIFICATION PLOT PATHS", result["test_plot_paths"])
-print_step("STEP 10 - VERIFICATION FEEDBACK (senior researcher)", result["feedback"])
-print_step("RETRY COUNT", result["retry_count"])
-print_step("IS CORRECT", result["is_correct"])
+    # Same problem text after deleting the checkpoint DB -> same THREAD_ID -> same run folder.
+    # Set the previous run's logs aside so these files cover only this run.
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for old in (CALL_LOG_PATH, HISTORY_PATH):
+        if old.exists():
+            archived = old.with_name(f"{old.stem}.{stamp}{old.suffix}")
+            old.rename(archived)
+            print(f"Moved the previous run's {old.name} to {archived}")
+    result = run_and_log(initial_state)
 
 if result["is_correct"]:
-    print_step("STEP 11 - PLOT CODE", result["plot_code"])
-    print_step("STEP 12 - PLOTS SAVED", result["plot_paths"])
-    print_step("STEP 12b - PLOT RETRY COUNT", result["plot_retry_count"])
-    print_step("STEP 12c - PLOT FEEDBACK (if a replot was requested)", result["plot_feedback"] or "(none)")
-    print_step("STEP 14 - REPORT", result["report"])
-    print_step("STEP 15 - REPORT PATH", result["report_path"])
-
     with open("simulation_code.py", "w") as f:
         f.write(result["code"])
     with open("plot_code.py", "w") as f:
         f.write(result["plot_code"])
-    print_step("STEP 13 - SAVED FILES", "Wrote simulation_code.py and plot_code.py")
+    print("\nVerified. Wrote simulation_code.py, plot_code.py and report.md.")
 else:
-    print_step(
-        "NOT VERIFIED",
-        "Solver was not verified as correct within the retry budget. See feedback above.",
-    )
+    print(f"\nNOT VERIFIED within the retry budget. See the verifier's reasoning in {HISTORY_PATH}.")
 
 
 def build_run_summary(call_log_path, feedback_history) -> str:
@@ -2155,26 +2150,12 @@ def build_run_summary(call_log_path, feedback_history) -> str:
     return "\n".join(lines)
 
 
-# Your decisions at the two review prompts. Read from `messages`, which accumulates across
-# nodes: plot_feedback is cleared when plots are approved, and approvals are stored nowhere
-# else, so the per-field steps above can't show the review history.
-_human_reviews = [m for m in result.get("messages", []) if str(m).startswith("Human reviewer")]
-print_step(
-    "HUMAN REVIEWS",
-    "\n".join(f"{i}. {m}" for i, m in enumerate(_human_reviews, start=1))
-    or "(no human reviews recorded)",
-)
-
-print_step("RUN SUMMARY", build_run_summary(CALL_LOG_PATH, result.get("feedback_history", [])))
-
-# Consolidated, human-readable record of every step's output -- written unconditionally
-# (including when the run was never verified), so the full reasoning trail is available
-# without having to re-run the pipeline just to see what happened.
-with open("pipeline_log.md", "w") as f:
-    f.write(f"# Pipeline run log\n\nThread ID: {THREAD_ID}\n\n")
-    for title, content in _log_entries:
-        f.write(f"## {title}\n\n{content}\n\n")
-print("\nWrote pipeline_log.md (consolidated log of every step's output).")
+summary = build_run_summary(CALL_LOG_PATH, result.get("feedback_history", []))
+print("\n" + summary)
+if not (existing.values and not existing.next):  # the graph ran now (not a reused result)
+    with open(HISTORY_PATH, "a") as f:
+        f.write(f"\n# Run summary\n\n{summary}\n")
+    print(f"\nFull step-by-step log: {HISTORY_PATH}")
 
 
 # In[ ]:
