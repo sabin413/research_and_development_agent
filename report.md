@@ -66,9 +66,9 @@ Verification used the L = 1, λ = 2, t_end = 3 baseline and covered four groups 
 
 One residual weakness was identified. For λ = 0 at late times there is a weakly damped CN even/odd mode in the wall cell, with amplitude about 10⁻⁹ in T₁. It enters the wall flux at about 10⁻⁴, which would be a roughly 10% error once the flux has decayed to 10⁻³. It does not affect the fields or any integral quantity. The λ = 0 flux in the production runs is accordingly masked below 10⁻³.
 
-![Baseline λ = 2 profiles with the wall marker 1−e^{−t}: monotone, ring-free, zero slope at x = 1, and φ(0,t) on the exact markers.](test_plots/B1_profiles_lambda2.png)
+![Baseline λ = 2 profiles with the wall marker 1−e^{−t}: monotone, ring-free, zero slope at x = 1, and φ(0,t) on the exact markers.](plots/B1_profiles_lambda2.png)
 
-![λ = 0 numerical solution (markers) against the exact finite-domain series (lines), with pointwise errors below about 7×10⁻⁶ and no spike at the mesh junction.](test_plots/B2_lambda0_vs_series.png)
+![λ = 0 numerical solution (markers) against the exact finite-domain series (lines), with pointwise errors below about 7×10⁻⁶ and no spike at the mesh junction.](plots/B2_lambda0_vs_series.png)
 
 ## Results
 
