@@ -1,50 +1,138 @@
-# Numerical Solution of a Kinetically-Limited Stefan Problem with Latent-Heat Feedback
+# Solidification with First-Order Kinetics and Latent-Heat Feedback: Numerical Study of ∂T/∂t = T_xx + λ φ_t for λ ∈ [0, 20]
 
 ## Problem Description
 
-This report addresses a one-dimensional model of supercooled solidification in which a temperature field $T(x,t)$ diffuses while releasing latent heat as a local crystallization variable $\varphi(x,t)\in[0,1]$ grows. The governing equations are
+The system describes one-dimensional cooling of an initially undercooled-neutral medium (T = 0, φ = 0) by a wall held at T = −1. A solid fraction φ ∈ [0,1) grows locally according to first-order (Avrami/Johnson–Mehl-type) kinetics, ∂φ/∂t = (1−φ)·max(−T, 0). Solidification releases latent heat, which enters the heat equation as the source λ ∂φ/∂t. The model is nondimensional, with diffusivity, cooling scale and kinetic rate constant all set to one. The only free parameter is the dimensionless latent heat λ ≥ 0, a Stefan-number-like quantity (the Stefan number is 1/λ).
 
-$$
-\frac{\partial T}{\partial t} = \frac{\partial^2 T}{\partial x^2} + \lambda\frac{\partial\varphi}{\partial t}, \qquad
-\frac{\partial \varphi}{\partial t} = -(1-\varphi)\,T\,\mathbb{1}_{\{T<0\}},
-$$
+It helps to use θ = −T ≥ 0 and ψ = 1−φ. Then θ_t = θ_xx − λψθ and ψ_t = −ψθ. This is diffusion of undercooling with a self-depleting sink. The sink is strongest where the medium is still liquid (ψ ≈ 1) and undercooled.
 
-on $0\le x\le L$, with $T(0,t)=-1$, $T_x(L,t)=0$, and $T(x,0)=\varphi(x,0)=0$. Physically, $T$ is a dimensionless undercooling relative to the equilibrium melting point ($T=0$), and $\varphi$ is the local solid fraction. The medium is initially entirely liquid and exactly at its melting point; a cold wall at $x=0$ is suddenly imposed, driving a cooling/solidification front into the domain. Unlike the classical Stefan problem, there is no sharp interface condition and no explicit front-tracking: solidification proceeds everywhere that $T<0$, at a local rate proportional to the undercooling magnitude and to the remaining liquid fraction $(1-\varphi)$. This is a *kinetic* (rate-limited) Stefan problem — the enthalpy-type source term $\lambda\,\partial\varphi/\partial t$ plays the role of latent heat release, but equilibrium ($\varphi\to1$) is approached only asymptotically rather than instantaneously, in contrast to the sharp-interface classical Stefan model where the front jumps immediately to $\varphi=1$ behind it.
+Several exact properties are used throughout:
+- The enthalpy e = T − λφ obeys e_t = T_xx, so d/dt ∫e dx = −T_x(0,t) + T_x(L,t).
+- φ = 1 − exp(∫T dt) wherever T < 0.
+- The comparison principle gives T ≤ 0 for all time. The T ≥ 0 branch of the kinetics is therefore active only at t = 0.
+- At the wall, φ(0,t) = 1 − e^{−t} exactly.
 
-The parameter $\lambda\ge0$ is the Stefan number: the ratio of latent heat capacity to sensible heat capacity. In the limit $\lambda=0$, the $\varphi$ equation becomes a passive diagnostic (decoupled from $T$), and the temperature field obeys the pure linear heat equation with the stated Dirichlet/Neumann boundary conditions — a case with an exact Fourier/eigenfunction solution on the finite domain, used here as the primary verification benchmark. As $\lambda$ increases, latent-heat release increasingly opposes further cooling, producing a warming feedback that slows the advance of the freezing front; in the limit of large $\lambda$ the front approaches a quasi-steady, strongly retarded propagation with an extended "mushy" trailing region where $T\approx0^-$ while $\varphi$ continues to saturate slowly. The model assumes constant (unit) thermal diffusivity, no convection, no explicit interfacial energy/curvature term (so $\varphi$ has no spatial coupling), and treats the domain as semi-infinite in practice by choosing $L$ large enough that the insulated right boundary never influences the interior solution over the simulated time horizon.
+The limiting regimes are as follows.
+- **λ = 0.** The problem decouples. On a semi-infinite domain T = −erfc(x/2√t), and φ = 1 − exp[−4t·i²erfc(x/2√t)]. The wall flux is 1/√(πt).
+- **Large λ.** The sink confines the undercooling ahead of the solidifying region to a precursor, θ ~ e^{−√λ x}, of width λ^{−1/2}. For t ≫ 1 the front is sharp relative to its distance from the wall. The problem should then approach the one-phase Stefan problem with melting temperature 0 and Stefan number 1/λ. The Neumann solution gives s(t) = 2β√t with β√π e^{β²} erf β = 1/λ, so s ≈ √(2t/λ) for large λ. The formulation's alternative ln t/√λ law is not supported by the quasi-steady argument, and the results below test this directly.
+- **Long time.** T → −1 and φ → 1 everywhere.
+
+The main idealizations are:
+- The kinetic rate is fixed at one, so there is no similarity structure for λ > 0.
+- The corner T(0,0) = 0 versus T(0,t>0) = −1 is resolved by imposing −1 for t > 0, which produces an erfc-type singularity.
+- The right boundary is insulated. The domain is extended well beyond L = 1 so that the semi-infinite behaviour can be examined for as long as possible.
 
 ## Numerical Method
 
-The PDE-ODE system was discretized by the method of lines: a uniform grid $x_i=i\Delta x$, $i=0,\dots,N$, with $T_i(t)$ and $\varphi_i(t)$ the nodal values. The spatial Laplacian was approximated by the standard second-order central difference at interior nodes, the Dirichlet condition was imposed exactly at $i=0$ ($T_0\equiv-1$, not integrated), and the Neumann condition at $i=N$ was implemented via a reflected ghost point, giving the modified two-sided stencil $2(T_{N-1}-T_N)/\Delta x^2$. This ghost-point treatment preserves second-order spatial accuracy at the boundary rather than degrading to first order, which matters for cleanly isolating the true PDE solution from discretization error in the $\lambda=0$ benchmark.
+**Space.** I use a cell-centred finite-volume discretisation with second-order central fluxes.
+- The Dirichlet value at x = 0 enters as a half-cell flux, 2(T₁+1)/h₁.
+- The Neumann condition at x = L is a zero face flux.
+- The mesh is geometrically graded: h₁ = 10⁻⁵, growth ratio 1.05, capped at h_max = 0.005, then uniform.
 
-Time integration used an explicit forward-Euler (FTCS) update for both $T$ and $\varphi$, with the reaction term $f(T,\varphi)=-(1-\varphi)T\,\mathbb{1}_{\{T<0\}}$ evaluated once per node per step from the old time level and reused identically in both the $T$- and $\varphi$-updates, guaranteeing that the two equations see a mutually consistent switch state (no "half-updated" inconsistency across the $T=0$ threshold). This fully explicit scheme was chosen deliberately over the semi-implicit/IMEX alternative discussed in the formulation because, at the resolution needed to resolve the front ($\Delta x\sim L/1000$) and over the time horizons used here, the diffusive stability limit $\Delta t\lesssim\Delta x^2/2$ remains computationally affordable, while avoiding the additional implementation complexity and potential masking of discretization bugs that an implicit solver's internal error control could introduce. Its main liability — expense at very fine $\Delta x$ or very large $\lambda$ — did not bind for the $\lambda\in[0,20]$ sweep performed. A negative-control run with $\Delta t$ deliberately exceeding the stability bound was confirmed to blow up, verifying that the implementation is honestly the conditionally stable explicit method claimed rather than one secretly stabilized by hidden damping.
+Grading is needed because the erfc layer has thickness 2√t. At t ~ 10⁻⁶ it is far thinner than any uniform mesh could resolve cheaply. It is the only feature that requires clustering. The precursor width λ^{−1/2} ≥ 0.22 is covered by dozens of cells at h_max = 0.005. Extending the domain (L = 13 for the λ-sweep, L = 6 for the λ = 10 scaling run) costs only uniform cells.
 
-Resolution and domain-size choices were set from an explicit time-scale analysis rather than guessed. The diffusive penetration depth for the fastest-spreading case ($\lambda=0$, since latent heat only slows the front) is $x_{\text{diff}}(t)\approx2.8\sqrt t$; requiring the insulated wall to remain unaffected by the end of the simulation dictates $L\gtrsim 2.8\sqrt{t_f}+2$. The runs reported here use $L=22.3$ and $t_f\approx52.4$, which satisfy this bound with only a small margin for $\lambda=0$ (discussed below) and comfortably for $\lambda>0$. The front thickness scale $\delta_{\text{front}}\sim1/\sqrt\lambda$ sets the spatial resolution requirement; $\Delta x$ was chosen fine enough to resolve this scale even at $\lambda=20$, and $\Delta t$ was kept well below $\Delta x^2/2$ throughout.
+**Time.** I use a conservative ϑ-scheme written in enthalpy form. The unknown is T^{n+1}, and the φ increment is the exact integral of ψ_t = −ψθ with θ frozen at its ϑ-weighted average:
+
+φ^{n+1} − φ^n = ψ^n (1 − exp(Δt T̄)), with T̄ clipped to ≤ 0.
+
+The same increment is inserted into the heat equation as λ(φ^{n+1} − φ^n). This is the central design choice, for three reasons:
+- Discrete enthalpy conservation then holds to Newton tolerance, rather than only to O(Δt) as with a source λψ^{n+1}θ^{n+1}.
+- 0 ≤ φ < 1 and monotonicity of φ hold for any Δt.
+- Eliminating φ leaves one nonlinear tridiagonal system per step. Its Newton Jacobian has an extra positive diagonal term, so it is an M-matrix. It is solved by the Thomas algorithm in 2–4 iterations to a tolerance of 10⁻¹² on the update.
+
+Time stepping starts at Δt = 10⁻⁶ and grows by 5% per step up to Δt_max. The first four steps are backward Euler, then Crank–Nicolson (CN). The BE start-up is Rannacher-style damping. CN is A-stable but not L-stable, so the discontinuous initial data would otherwise leave undamped oscillations in the 10⁻⁵-wide wall cell, where Δt/h₁² ~ 10⁷.
+
+Explicit schemes are excluded. The diffusion limit Δt ≲ h²/2 ~ 10⁻⁵ would make the long runs (t ≈ 34) prohibitively expensive, and the sink adds further stiffness for λ ≤ 20. The model is smooth (the switch is inactive for t > 0), so no enthalpy-method or front-tracking machinery is needed. The front position is a post-processed diagnostic, the linear interpolation of the φ = 0.5 crossing between cell centres.
+
+**Run design.** The earlier L = 1 baseline cannot separate the stages of the dynamics. With L = 1 the front reaches the wall around t ≈ λ/2. At the wall, φ ≥ 0.99 requires t ≥ ln 100 ≈ 4.6, by which time φ(L) has already passed 0.5. The production runs therefore use L = 13 for the profile and λ-sweep figures, with t_end ≈ 33.8. The λ = 10 scaling run uses L = 6. At λ = 10 the front reaches only x ≈ 2.5 by t_end, and the precursor tail 6/√λ ≈ 1.9 still ends well inside the domain, so the right wall does not influence it. Both choices keep a liquid region ahead of the front for the whole run, except for λ = 0, which is discussed below.
 
 ## Verification Summary
 
-The solver was checked at four independent levels before being trusted for physical interpretation. First, a pointwise residual check compared the literal left- and right-hand sides of the discrete update equations (including the $\lambda f$ term, the ghost-point Neumann row, and the shared switch between the $T$- and $\varphi$-updates) against bit-identical two-step runs; residuals were at the floating-point round-off floor ($\sim10^{-12}$), ruling out stencil, indexing, or sign errors at the level of $\lambda=2$, the physically coupled case. Second, the $\lambda=0$ limit was compared against the exact finite-domain eigenfunction solution of the linear heat equation (and the corresponding exact integrating-factor solution for $\varphi$); errors were $\lesssim4\times10^{-6}$ at $t=1,2.45,5$, with the expected second-order convergence rate confirmed by grid refinement ($p=2.00$). This simultaneously validates the diffusion stencil, both boundary conditions, and the initial condition. Third, discrete invariants that are *not* enforced in the code — $T\in[-1,0]$, $\varphi$ monotone and bounded in $[0,1]$ — held to machine precision in the production run, and a $\Delta t$-refinement test showed changes of order $10^{-7}$, confirming temporal convergence. Finally, the exact wall-node relation $\varphi(0,t)=1-e^{-t}$ (which follows analytically from $T(0,t)\equiv-1$ for any $\lambda$) was reproduced to forward-Euler accuracy, independently confirming the sign, switch, and $(1-\varphi)$ saturation factor in the reaction term. The $\lambda=0$ overlay (`test_plots/P1_lam0_overlay.png`) and its extension to the coupled case (`test_plots/P2_baseline_vs_lam0.png`) show, respectively, exact agreement with theory at $\lambda=0$ and the correct sign and ordering of the latent-heat feedback relative to that benchmark — the $\lambda=2$ curve is uniformly warmer and less solidified than $\lambda=0$ at matched times, as the physics requires. The only verification item that could not be executed end-to-end was a direct global enthalpy-balance quadrature, due to a dead NumPy API call in the test harness; this was independently closed using the production diagnostic shown below (`plots/enthalpy_balance_vs_time.png`), which directly integrates the boundary flux on the solver's own output.
+Verification used the L = 1, λ = 2, t_end = 3 baseline and covered four groups of checks.
+
+1. **Residue checks (A1).** The stored states satisfy the discrete scheme, the exact kinetics (≈1e-16) and a continuous-PDE consistency test.
+   - The strict relative tolerances were flagged. The absolute residues are at the Newton floor (~1e-12) in the active region, and the relative excess sits only in the far-field tail, where T ranges from 1e-20 down to 1e-289. There the latent term is computed as 1 − exp(Δt T), which cancels to zero, while the stored φ increment uses expm1. This is a cosmetic inconsistency on quantities of order 1e-100.
+   - A 3.5e-3 versus 2e-3 excess in the nodal-stencil comparison is confined to the two cells at the graded-to-uniform mesh junction, where the growth ratio changes irregularly. It reflects a legitimate ~1% difference between a nodal stencil and the FV stencil at a mesh kink, not a consistency defect.
+2. **λ = 0 against the exact series (A2).**
+   - Maximum errors were 6.7×10⁻⁶ in T and 2.1×10⁻⁶ in φ (tolerance 5×10⁻⁵).
+   - Observed orders under joint (h, Δt) refinement were 2.06 and 2.04 for T, and 1.96 and 1.98 for φ.
+   - For λ = 2, the self-convergence orders of ∫φ and ∫T were 1.77 and 1.85.
+3. **Enthalpy balance (A3).** The per-step error is about 6×10⁻¹⁵ and the cumulative error about 2.8×10⁻¹³ on an O(1) total, so the scheme is conservative to round-off, as designed.
+4. **Qualitative properties (A4).** All of the following hold:
+   - −1 ≤ T ≤ 0 and 0 ≤ φ < 1;
+   - φ is monotone in t and x, and T is monotone in t and x;
+   - the comparison in λ holds (T_{λ=2} ≥ T_{λ=0}, φ_{λ=2} ≤ φ_{λ=0});
+   - the wall value matches 1 − e^{−t} to 3×10⁻⁶.
+
+One residual weakness was identified. For λ = 0 at late times there is a weakly damped CN even/odd mode in the wall cell, with amplitude about 10⁻⁹ in T₁. It enters the wall flux at about 10⁻⁴, which would be a roughly 10% error once the flux has decayed to 10⁻³. It does not affect the fields or any integral quantity. The λ = 0 flux in the production runs is accordingly masked below 10⁻³.
+
+![Baseline λ = 2 profiles with the wall marker 1−e^{−t}: monotone, ring-free, zero slope at x = 1, and φ(0,t) on the exact markers.](test_plots/B1_profiles_lambda2.png)
+
+![λ = 0 numerical solution (markers) against the exact finite-domain series (lines), with pointwise errors below about 7×10⁻⁶ and no spike at the mesh junction.](test_plots/B2_lambda0_vs_series.png)
 
 ## Results
 
-![Temperature and phase-fraction profiles vs x at four times for λ=2, domain L=22.3.](plots/profiles_T_phi_vs_x.png)
+### Temperature and solid-fraction evolution at λ = 2
 
-For $\lambda=2$, the temperature profile develops the expected boundary-layer structure: a nearly vertical gradient near the cold wall at early times ($t=2.14$) that progressively broadens and advances as $t$ increases to $16$ and $52.4$, while remaining strictly within $[-1,0]$ and meeting the right edge with zero slope at every snapshot, confirming that the insulated boundary has not yet been felt at $x=22.3$ for this $\lambda$. The companion $\varphi$ profiles show a solidification front — a transition from $\varphi\approx1$ to $\varphi\approx0$ — that sharpens relative to the thermal front at early times but broadens again at late times as the trailing liquid regions slowly saturate; critically, even at the final time $t=52.4$ the front sits near $x\approx6.5$, well inside $L/2\approx11.15$, so neither panel shows any artifact of wall contamination.
+![Temperature and solid-fraction profiles for λ = 2 on L = 13 at t = 0.346, 1.7, 6.76, 16.9 and 33.8.](plots/profiles_T_phi.png)
 
-![Effect of λ on T(x) and φ(x) at fixed t=52.4, λ = 0, 5, 10, 15, 20.](plots/lambda_sweep_comparison.png)
+The profiles show the three stages of the dynamics.
+- **Early times (t = 0.346).** T(x) is an erfc-like boundary layer, and φ(0) = 0.29. This equals 1 − e^{−0.346} = 0.293, the exact wall law.
+- **Later times.** T relaxes towards a nearly linear profile, from −1 at the wall to about 0 at the front. This is the quasi-steady conduction profile of a Stefan problem. By t = 33.8 the slope is about −1/5, consistent with a front near x ≈ 5.
+- **Solid fraction.** φ develops a plateau at 1 behind the front, and the transition region (the φ = 0.5 crossings sit at x ≈ 0.6, 2.0, 3.5 and 5.1 at t = 1.7, 6.76, 16.9 and 33.8) has an O(1) width. The mushy zone does not sharpen quickly at λ = 2, since λ^{−1/2} ≈ 0.7.
 
-The sweep at fixed final time illustrates the central physical result: increasing $\lambda$ systematically warms the interior and slows the advance of the solidification front, with no crossings between curves — a monotone, physically consistent ordering across the entire tested range $\lambda\in[0,20]$. The curves for $\lambda\ge10$ are nearly superposed, indicating that latent-heat feedback saturates its retarding effect once it is large enough to keep the local temperature pinned close to $T\approx0^-$ immediately behind the front; further increases in $\lambda$ then mainly affect the amount of energy that must be removed to advance the front rather than its qualitative shape. The $\lambda=0$ curve, however, is explicitly flagged in the figure: at $t=52.4$ this case still shows $T(L)=-0.0592$ and $\varphi(L)=0.51$ — a clearly non-negligible residual disturbance at the outer wall, violating the nominal $L\gtrsim2.8\sqrt{t_f}+2$ sizing margin by a small amount at this particular $\lambda$ (since $\lambda=0$ is, by construction, the fastest-spreading and therefore most domain-sensitive case in the whole sweep). This is a genuine, reported modeling limitation rather than a numerical defect: it arises because the sizing rule was calibrated for a nominal safety factor, and $\lambda=0$ consumes that margin almost completely. Practically, this means quantitative statements about the $\lambda=0$ curve specifically at $t=52.4$ should be read with the understanding that the far wall is weakly but measurably contaminating the profile (visible as the slower-than-pure-diffusive upward curvature at large $x$), while all $\lambda\ge5$ curves remain comfortably unaffected since their fronts propagate more slowly.
+### Interface motion at λ = 2
 
-![Interface position (φ=0.5 level set) vs time for λ=2.](plots/interface_position_vs_time.png)
+![Interface position x_f(t) (first φ ≤ 0.5) for λ = 2 on L = 13.](plots/interface_position_vs_time.png)
 
-The interface trajectory for $\lambda=2$ is smooth and monotonically increasing throughout the simulated window, advancing from $x_f\approx1.75$ at $t\approx5$ to $x_f\approx6.5$ at $t\approx52$. The local propagation rate $dx_f/dt$ *decreases* steadily over this interval — from roughly $0.17$ near $t=5$–$10$ to about $0.07$ near $t=40$–$50$ — consistent with diffusive, decelerating front growth rather than any acceleration. This is the physically expected behavior for a diffusion-controlled process and explicitly corrects an earlier concern (from a smaller, wall-contaminated domain) in which an artificial upturn in propagation rate at late times was traced to the insulated far wall; with $L=22.3$ large enough that the front never approaches it (front-to-domain ratio $x_f/L\approx0.29$ at the final time), the trajectory now shows the expected monotone deceleration rather than any spurious acceleration.
+The interface is defined only after φ(0) > 0.5, that is t > ln 2, and the plot uses snapshots with a well-defined crossing from t ≈ 4.7. It rises from 1.6 to 5.17 at t = 33.8, with a smooth concave shape. The mean local exponent over this window is ln(5.17/1.6)/ln(33.8/4.7) ≈ 0.59, higher than the asymptotic 0.5.
 
-![Stefan-type t^(1/2) scaling check for λ=10: fitted power law x_f ≈ a t^b.](plots/stefan_scaling_lambda10.png)
+The Neumann coefficient for λ = 2 is β ≈ 0.47, so the sharp-interface front is s ≈ 0.94√t. That gives 2.0 at t = 4.7 and 5.5 at t = 33.8. The numerical front lags this by about 0.4 at t = 4.7 and 0.3 at t = 33.8. The approach to the Stefan prediction from below is what a finite-width mushy zone should produce. Since λ = 2 is not large, this offset is a large fraction of the front position at early times, which accounts for the elevated exponent.
 
-For $\lambda=10$, fitting the interface trajectory to $x_f=a\,t^b$ over the interval $t\approx5$–$52$ gives $a=0.358$, $b=0.548$. This is close to, but measurably above, the classical Stefan-problem exponent of $b=0.5$ that governs instantaneous-equilibrium, sharp-interface solidification against a fixed-temperature wall on a semi-infinite domain. The departure is modest (an 8–9% relative excess in the exponent) but is reported honestly rather than rounded to "consistent with $1/2$": it most plausibly reflects the fact that this is a *kinetically limited* Stefan problem rather than the idealized instantaneous one — the local solidification rate $-(1-\varphi)T$ has its own relaxation time scale $\tau_R\sim1/(\lambda|T|)$, which is finite rather than zero, so the system is not exactly self-similar even away from boundary effects. At $\lambda=10$ this relaxation time is short ($O(0.1)$ near the wall) but not instantaneous, and the trailing mushy zone where $\varphi$ is still saturating toward 1 behind the $T=0$ front means the front position is somewhat sensitive to how the fit window is chosen relative to the (slowly decaying) transient set up by this finite kinetic rate. The fit was performed over roughly one decade in $t$, which is adequate to distinguish a genuine power law from, e.g., an exponential or wall-saturated profile, but not long enough to rule out a slow residual drift of the local exponent toward $0.5$ at much later times; given the available domain size this is an honest limitation of the current data rather than a claim of exact agreement with the idealized theory.
+### λ sweep
 
-![Global enthalpy balance check for λ=2: ΔH(t) vs the time-integrated boundary heat flux, with t=0 excluded.](plots/enthalpy_balance_vs_time.png)
+![Sweep over λ at t = 33.8: T(x), φ(x), interface position and solidified mass for λ = 0, 5, 10, 15, 20.](plots/lambda_sweep.png)
 
-The global balance $\frac{d}{dt}\int_0^L(T-\lambda\varphi)\,dx = -T_x(0,t)$ was checked by comparing the directly computed enthalpy change $H(t)-H(t_1)$ (green) against the time-integrated wall heat flux $-\int_{t_1}^t T_x(0,s)\,ds$ (red), with the comparison deliberately started at $t_1\approx1.07$ rather than $t=0$ to avoid the integrable but numerically problematic $t^{-1/2}$-type singularity in the wall gradient at early times. Over the full window to $t\approx52$, the two curves are visually indistinguishable, both decreasing from $0$ to approximately $-14.9$, confirming that the implemented source term correctly conserves the combined sensible-plus-latent enthalpy budget to within quadrature error once the early-time singularity is excluded. This is a substantive, non-trivial check, since it independently probes the $\lambda\,\partial\varphi/\partial t$ coupling and the boundary flux evaluation in a way that the $\lambda=0$ benchmark cannot — the earlier version of this check, which included the $t=0$ interval and reported a large nominal percentage gap without diagnosing its origin, is now resolved by identifying and excluding the genuine finite-wall-gradient singularity at $t\to0$ as a correctly expected artifact of the sudden boundary temperature drop rather than a solver defect.
+Increasing λ monotonically slows the thermal front and sharpens the φ transition.
+- **Profiles.** At t = 33.8 the temperature profiles are nearly linear ramps of length about 3.5–6 for λ = 5–20. φ drops from 1 to 0 over a progressively narrower band. The λ = 20 band is visibly thinner than the λ = 5 band, consistent with the λ^{−1/2} scaling of the precursor width.
+- **Fronts.** At t = 33.8, x_f ≈ 3.4, 2.5, 2.0 and 1.75 for λ = 5, 10, 15, 20. The sharp-interface prediction scales as 1/√λ, which gives ratios close to the observed ones. For example, the observed x_f(5)/x_f(20) ≈ 1.9 against a predicted √4 = 2.
+- **Solidified mass.** The mass ∫φ dx tracks the front position plus a small precursor contribution: 3.5, 2.5, 2.1 and 1.8 for λ = 5–20.
+- **λ = 0.** This case is qualitatively different. Its front is much faster than for any λ > 0 and appears nearly linear in t over the plotted window, which is faster than √t because the kinetics integrate T over time at fixed rate. It reaches the insulated wall at t ≈ 23, and its valid-snapshot curve ends there. At t = 33.8, φ(L) = 0.92 and T(L) ≈ −0.23, so this curve is no longer semi-infinite and the right boundary is active. Only the finite-L λ = 0 solution is compared with the series (see the verification section). The λ = 0 curves in this figure should not be read as semi-infinite results at late times. The λ > 0 curves are unaffected, since their fronts stay far from x = 13.
 
-Taken together, these five diagnostics support a consistent physical narrative: $\lambda$ controls the strength of latent-heat feedback, monotonically retarding the solidification front without altering its qualitative diffusive character; the retardation effect saturates for $\lambda\gtrsim10$; the front propagation remains close to, but not exactly at, the classical $\sqrt{t}$ Stefan scaling because the kinetic (non-instantaneous) solidification law introduces its own relaxation time scale; and the global enthalpy budget is conserved to the precision expected from the explicit discretization once the unavoidable early-time flux singularity is excluded from the comparison.
+### Stefan scaling at λ = 10
+
+![Log–log fit of the λ = 10 interface position on L = 6, using only late-time snapshots (t = 12.7–33.8), with the Stefan estimate √(2t/λ).](plots/stefan_scaling_lambda10.png)
+
+Earlier (grey) snapshots are shown but excluded from the fit. They are pre-asymptotic: the precursor width λ^{−1/2} ≈ 0.32 is not small compared with the front position (about 1) until t ≈ 10. The fit is restricted to the later snapshots, t = 12.7–33.8, a time ratio of about 2.7. It gives
+
+x_f ≈ 0.369 t^{0.541}.
+
+The fitted exponent is 0.541, about 8% above the classical Stefan value of 0.5. The fit is clean visually, but no formal uncertainty is available and the range spans under a decade. The exponent should therefore be read as 0.54 ± a few hundredths, not as a precise determination.
+
+The Neumann solution for λ = 10 gives β ≈ 0.22, so s ≈ 0.44√t, against the prefactor 0.369 and exponent 0.541 fitted here. The numerical front lies below the Stefan curve by about 0.07 at t = 12.7 (1.50 vs 1.57) and 0.08 at t = 33.8 (2.48 vs 2.56). This near-constant lag corresponds to a mushy-zone offset δ of order λ^{−1/2}/4. A front x_f ≈ s(t) − δ has local exponent 0.5(1 + δ/x_f), about 0.53 here, close to the fitted 0.54. So the √t law is recovered with a systematic, explainable deviation that decays slowly. A very long run would approach 0.5 only as δ/x_f → 0.
+
+The ln t/√λ law suggested in the formulation is not supported. A logarithmic front would give exponent near 0 on this range, far from 0.54.
+
+### Wall flux
+
+![Wall flux |T_x(0,t)| versus t for λ = 0, 5, 10, 15, 20 (λ = 0 masked below 10⁻³), with the semi-infinite reference 1/√(πt).](plots/wall_flux_vs_time.png)
+
+The λ = 0 flux follows 1/√(πt) closely over the whole window, since L = 13 is effectively semi-infinite for the wall flux until the late stages. The masking threshold of 10⁻³ removes the CN wall-mode noise described above, but the plotted λ = 0 curve stays above 0.09 and is not affected by it.
+
+The λ > 0 curves show two regimes.
+- **Early plateau.** The flux plateaus at about √λ (≈ 2.3, 3.05 and 4.3 for λ = 5, 10, 20, against √λ = 2.24, 3.16, 4.47). This agrees with the precursor profile θ ~ e^{−√λ x} having slope √λ at the wall.
+- **Late decay.** The flux decays as roughly 1/s(t), the quasi-steady linear-profile estimate, which is slower than the λ = 0 diffusive decay. For example, at t = 33.8 the numerical front gives 1/3.4 ≈ 0.29 for λ = 5 and 1/2.48 ≈ 0.40 for λ = 10, against plotted values near 0.29 and 0.40. For λ = 20 the Stefan front gives 1/1.84 ≈ 0.54, against about 0.55 plotted.
+
+At every time the flux increases with λ. This is the same comparison-principle ordering verified in A4.
+
+### Synthesis and limitations
+
+The picture is consistent across figures:
+1. At early times the dynamics are diffusive and corner-dominated, and the flux is set by √λ for λ > 0 versus 1/√(πt) for λ = 0.
+2. For t ≳ 1 and λ ≳ 5, the T profile becomes a nearly linear ramp, and the front moves as √t, with the Stefan prefactor 2β ≈ √(2/λ) setting its speed. The λ = 10 fit gives exponent 0.54 and a prefactor about 16% below 0.44.
+3. The systematic lag behind the sharp-interface front is the mushy-zone offset, O(λ^{−1/2}), which causes the fitted exponent to exceed 0.5 over a finite window.
+
+Remaining limitations:
+- The λ = 10 fit window spans a factor of only 2.7 in time. This is enough to see the trend but not to separate an exponent of 0.54 from a slowly drifting 0.5 with a constant offset.
+- The λ = 0 late-time results are affected by the insulated wall.
+- The L = 13 and L = 6 production runs were not themselves checked for L-independence or refined in h, Δt. The convergence evidence comes from the L = 1 baseline and the same mesh design.
