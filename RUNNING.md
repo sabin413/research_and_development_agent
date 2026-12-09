@@ -64,7 +64,7 @@ The problem being solved is the `problem_statement` string near the top of `src/
 | `plots/` | Diagnostic plots, with `*_notes.txt` files holding the numbers computed at run time |
 | `test_plots/` | Plots made by the verification tests |
 | `simulation_code.py`, `plot_code.py` | The generated solver and plotting code |
-| `pipeline_log.md` | Every step's output in one file, written even if the run is not verified. Ends with a **RUN SUMMARY** (see below) |
+| `pipeline_log.md` | Every step's output in one file, written even if the run is not verified. Ends with **HUMAN REVIEWS** and a **RUN SUMMARY** (see below) |
 | `runs/<thread_id>/calls.jsonl` | One line per Claude call: node, model, time taken, tokens, why it stopped, and any error |
 | `checkpoints.sqlite` | Saved progress, used for resuming |
 
@@ -92,6 +92,18 @@ You rarely need to open the file yourself. At the end of each run, the **RUN SUM
 1. INCORRECT, sent back to `generate_code_node`
 2. CORRECT
 ```
+
+If you rejected the solver at the review prompt, that round is marked `INCORRECT (human reviewer), sent back to ...`, so it is not mistaken for the judge's verdict.
+
+Just above the summary, the **HUMAN REVIEWS** section lists every decision you made at the two review prompts, in order, with your full comment for each rejection. For example:
+
+```
+1. Human reviewer approved the solver.
+2. Human reviewer rejected these plots: Plots run to t≈24.6 with L=5, ...
+3. Human reviewer approved the plots.
+```
+
+The other sections of `pipeline_log.md` show only each field's final value, so this is the only place your review history is kept. (The PLOT FEEDBACK step, for example, shows `(none)` after you approve the plots, because approving clears it.)
 
 To explore the raw log yourself, load it with pandas:
 

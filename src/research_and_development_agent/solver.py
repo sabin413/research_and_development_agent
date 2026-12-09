@@ -2146,11 +2146,24 @@ def build_run_summary(call_log_path, feedback_history) -> str:
     if feedback_history:
         for i, entry in enumerate(feedback_history, start=1):
             target = entry.get("revisit_node")
-            lines.append(f"{i}. " + (f"INCORRECT, sent back to `{target}`" if target else "CORRECT"))
+            # human_review_node writes into the same history as the verifier; tell them apart.
+            who = (" (human reviewer)"
+                   if str(entry.get("feedback", "")).startswith("Human reviewer") else "")
+            lines.append(f"{i}. " + (f"INCORRECT{who}, sent back to `{target}`" if target else "CORRECT"))
     else:
         lines.append("(no verification rounds recorded)")
     return "\n".join(lines)
 
+
+# Your decisions at the two review prompts. Read from `messages`, which accumulates across
+# nodes: plot_feedback is cleared when plots are approved, and approvals are stored nowhere
+# else, so the per-field steps above can't show the review history.
+_human_reviews = [m for m in result.get("messages", []) if str(m).startswith("Human reviewer")]
+print_step(
+    "HUMAN REVIEWS",
+    "\n".join(f"{i}. {m}" for i, m in enumerate(_human_reviews, start=1))
+    or "(no human reviews recorded)",
+)
 
 print_step("RUN SUMMARY", build_run_summary(CALL_LOG_PATH, result.get("feedback_history", [])))
 
