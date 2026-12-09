@@ -25,34 +25,40 @@ The `.env` file can be in the repo root or in any folder above it: `load_dotenv(
 
 ## 2. Running it
 
+Open a normal terminal window (Terminal, iTerm, or a VS Code terminal) and run:
+
 ```bash
 cd /path/to/research_and_development_agent
 source .venv/bin/activate
-python -u -m research_and_development_agent.solver
+caffeinate -i python -u -m research_and_development_agent.solver 2>&1 | tee run.log
 ```
+
+Stay at that window: the run stops twice for you to type an answer (section 4).
+
+To follow every step's full output live, open a second terminal window and run:
+
+```bash
+tail -f /path/to/research_and_development_agent/runs/<thread_id>/history.md
+```
+
+The run prints the exact path at startup (`Logging every step to runs/<thread_id>/history.md ...`).
+
+What each part of the command does:
+
+| Part | Purpose |
+|---|---|
+| `cd ...` | Run from the repo root. All outputs are written to the current folder, and `.gitignore` only covers them there |
+| `source .venv/bin/activate` | Use the project's Python environment |
+| `caffeinate -i` | Mac only. Stops the Mac from sleeping while the pipeline runs, then lets it sleep normally again. Leave it out on other systems |
+| `python -u -m research_and_development_agent.solver` | The pipeline itself. `-u` prints output immediately instead of buffering it |
+| `2>&1 \| tee run.log` | Shows the console output and also saves it to `run.log`. Every step is already saved in `history.md`, so this keeps only what appears on screen in addition, such as tracebacks and the `!!!` max_tokens warnings. **It overwrites `run.log`**: rename the old one first, or use another name, to keep it |
 
 Things to know:
 
-- **Run it from the repo root.** All outputs are written to the current folder, and `.gitignore` only covers them there.
-- **Use a normal interactive terminal.** The two review steps call `input()` and wait for you to type. Do not run it in the background (`&`, `nohup`) or with input redirected from a file: the review step will crash with `EOFError`.
-- **A full run takes about an hour**, longer if the judge sends work back. On a Mac, prefix the command with `caffeinate -i` so the laptop does not sleep mid-run:
-
-  ```bash
-  caffeinate -i python -u -m research_and_development_agent.solver
-  ```
-
-  `caffeinate` stops the Mac from sleeping only while the pipeline is running, then lets it sleep normally again. To keep the run alive if you close the terminal window, also run it inside `tmux` or `screen`.
-- **To keep a copy of the console output**, pipe it through `tee`. Every step's output is already saved in `runs/<thread_id>/history.md`, so this is only for what appears on screen in addition, such as tracebacks and the `!!!` max_tokens warnings. The prompts still work because your keyboard input is not redirected:
-
-  ```bash
-  python -u -m research_and_development_agent.solver 2>&1 | tee run.log
-  ```
-
-  The two combine, which is the usual way to start a full run:
-
-  ```bash
-  caffeinate -i python -u -m research_and_development_agent.solver 2>&1 | tee run.log
-  ```
+- **Use an interactive terminal.** The two review steps call `input()` and wait for you to type. Do not run it in the background (`&`, `nohup`), with input redirected from a file, or from a tool that cannot pass your typing to the program: the review step will stop with `EOFError`. Progress is saved, so running the same command again in a normal terminal resumes at that review.
+- **A full run takes about an hour**, longer if the judge sends work back. To keep the run alive if you close the terminal window, run it inside `tmux` or `screen`.
+- **To start over on the same problem, move `checkpoints.sqlite` aside first** (section 3). Otherwise the script finds the finished run and reuses it without making any API calls.
+- **Models:** the Sonnet agents use `claude-sonnet-5-5-gov` and the two Opus agents (test strategy and verifier) use `claude-opus-5-5-gov` at high effort, through the AskSage proxy. Each call's model is recorded in `calls.jsonl`.
 
 The problem being solved is the `problem_statement` string near the top of `src/research_and_development_agent/solver.py`.
 
@@ -246,6 +252,7 @@ Each time you reject the solver, the retry counter that the judge's limit uses a
 |---|---|
 | Run the pipeline | `python -u -m research_and_development_agent.solver` from the repo root |
 | Run it on a Mac without it sleeping, and keep a console log | `caffeinate -i python -u -m research_and_development_agent.solver 2>&1 \| tee run.log` |
+| Watch every step live, from a second terminal | `tail -f runs/<thread_id>/history.md` |
 | See what each agent cost and how long it took | The **RUN SUMMARY** at the end of `runs/<thread_id>/history.md` |
 | See exactly what every agent and reviewer said, in order | `runs/<thread_id>/history.md` |
 | Continue after a crash or Ctrl+C | Run the same command again |
