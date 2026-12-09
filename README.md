@@ -11,6 +11,7 @@ See `examples/` for a full finished run (solver code, plots and the generated re
 | [`RUNNING.md`](RUNNING.md) | How to run the pipeline, resume from a checkpoint, and answer the human review prompts |
 | [`VERIFICATION.md`](VERIFICATION.md) | How the correctness of the generated solver and of the plots is checked |
 | [`LESSONS.md`](LESSONS.md) | Design notes: what broke while building the pipeline, and why |
+| [`REFLECTION.md`](REFLECTION.md) | A short account of where Sonnet and Opus did well, where they struggled, and how the issues were fixed |
 
 ## Requirements
 
