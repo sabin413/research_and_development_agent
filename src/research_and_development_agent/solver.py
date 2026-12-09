@@ -69,7 +69,7 @@ client = Anthropic(api_key=api_key, base_url=NASA_CHAT_BASE_URL)
 def extract_text(response) -> str:
     """Return the first text block's content from a Messages API response.
 
-    Sonnet 5 runs adaptive thinking by default, so response.content[0] may be a
+    Sonnet 5.5 and Opus 5.5 always think (adaptive), so response.content[0] may be a
     ThinkingBlock rather than a TextBlock -- always find the text block explicitly."""
     for block in response.content:
         if block.type == "text":
@@ -281,7 +281,7 @@ def formulate_problem_node(state: SimulationState) -> dict:
     # max_tokens=64000 passes stream=True to call_claude (which then uses
     # `client.messages.stream(...)` instead of `.create(...)`).
     response = call_claude(state, "formulate_problem_node",
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -320,7 +320,7 @@ def explore_prior_knowledge(state: SimulationState) -> dict:
     print("\n=== ENTER: explore_prior_knowledge ===", flush=True)
 
     response = call_claude(state, "explore_prior_knowledge",
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -450,7 +450,7 @@ def devise_strategy_node(state: SimulationState) -> dict:
     # specific run's formulation/prior-knowledge content -- see extract_text's
     # docstring and the max_tokens-tiering comment in formulate_problem_node above.
     response = call_claude(state, "devise_strategy_node", stream=True,
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -497,7 +497,7 @@ def discretize_node(state: SimulationState) -> dict:
     print("\n=== ENTER: discretize_node ===", flush=True)
 
     response = call_claude(state, "discretize_node",
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -543,7 +543,7 @@ def generate_code_node(state: SimulationState) -> dict:
     print("\n=== ENTER: generate_code_node ===", flush=True)
 
     response = call_claude(state, "generate_code_node", stream=True,
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -608,7 +608,7 @@ def choose_test_parameters_node(state: SimulationState) -> dict:
     print("\n=== ENTER: choose_test_parameters_node ===", flush=True)
 
     response = call_claude(state, "choose_test_parameters_node",
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -693,7 +693,8 @@ def devise_test_strategy_node(state: SimulationState) -> dict:
     print("\n=== ENTER: devise_test_strategy_node ===", flush=True)
 
     response = call_claude(state, "devise_test_strategy_node", stream=True,
-        model="claude-opus-5",
+        model="claude-opus-5-5-gov",
+        output_config={"effort": "high"},  # Opus 5.5 defaults to medium; keep the depth Opus 5 ran at
         max_tokens=64000,
         messages=[
             {
@@ -785,7 +786,7 @@ def generate_test_code_node(state: SimulationState) -> dict:
     print("\n=== ENTER: generate_test_code_node ===", flush=True)
 
     response = call_claude(state, "generate_test_code_node", stream=True,
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -1119,7 +1120,8 @@ def verify_results_node(state: SimulationState) -> dict:
     )
 
     response = call_claude(state, "verify_results_node", stream=True,
-        model="claude-opus-5",
+        model="claude-opus-5-5-gov",
+        output_config={"effort": "high"},  # Opus 5.5 defaults to medium; keep the depth Opus 5 ran at
         max_tokens=64000,
         messages=[{"role": "user", "content": content}],
     )
@@ -1167,7 +1169,7 @@ def generate_plot_code_node(state: SimulationState) -> dict:
     print("\n=== ENTER: generate_plot_code_node ===", flush=True)
 
     response = call_claude(state, "generate_plot_code_node", stream=True,
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -1741,7 +1743,7 @@ def report_writer_node(state: SimulationState) -> dict:
     )
 
     response = call_claude(state, "report_writer_node", stream=True,
-        model="claude-sonnet-5",
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[{"role": "user", "content": content}],
     )
