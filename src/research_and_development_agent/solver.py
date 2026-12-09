@@ -79,6 +79,68 @@ def extract_text(response) -> str:
     )
 
 
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Where call_claude appends one JSON line per Claude call. Repointed to
+# runs/<THREAD_ID>/calls.jsonl in "5. Run it" once THREAD_ID is known, so a resumed run
+# keeps appending to the same file as the run it continues.
+CALL_LOG_PATH = Path("runs") / "calls.jsonl"
+
+
+def call_claude(state, node: str, *, stream: bool = False, **request):
+    """Make one Claude request and log what it cost, how long it took, and why it stopped.
+
+    `request` is passed through unchanged to client.messages.create (or .stream when
+    stream=True, required for high max_tokens), so call sites keep their model,
+    max_tokens and messages exactly as before. The log line is written even if the call
+    raises, so failed calls show up too."""
+    started = time.monotonic()
+    response, error = None, None
+    try:
+        if stream:
+            with client.messages.stream(**request) as s:
+                response = s.get_final_message()
+        else:
+            response = client.messages.create(**request)
+        return response
+    except Exception as e:
+        error = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        usage = getattr(response, "usage", None)
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "node": node,
+            "model": request.get("model"),
+            "max_tokens": request.get("max_tokens"),
+            "retry_count": state.get("retry_count", 0),
+            "plot_retry_count": state.get("plot_retry_count", 0),
+            "seconds": round(time.monotonic() - started, 2),
+            "stop_reason": getattr(response, "stop_reason", None),
+            "input_tokens": getattr(usage, "input_tokens", None),
+            "output_tokens": getattr(usage, "output_tokens", None),
+            "cache_creation_input_tokens": getattr(usage, "cache_creation_input_tokens", None),
+            "cache_read_input_tokens": getattr(usage, "cache_read_input_tokens", None),
+            # None if the AskSage proxy doesn't pass the request-id header through.
+            "request_id": getattr(response, "_request_id", None),
+            "error": error,
+        }
+        CALL_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(CALL_LOG_PATH, "a") as f:
+            f.write(json.dumps(record) + "\n")
+        # The failure in formulate_problem_node's comment (thinking using the whole budget)
+        # otherwise surfaces only as a crash in extract_text -- flag it here first.
+        if record["stop_reason"] == "max_tokens":
+            print(
+                f"!!! {node}: hit max_tokens={record['max_tokens']} "
+                f"(output_tokens={record['output_tokens']}) -- output may be cut off",
+                flush=True,
+            )
+
+
 # In[ ]:
 
 
@@ -215,8 +277,9 @@ def formulate_problem_node(state: SimulationState) -> dict:
     # doing multi-part structured analysis, or reviewing images need the 64000 headroom.
     # Separately, the Anthropic SDK requires streaming once max_tokens is high enough
     # that a request could plausibly run past 10 minutes -- that's why every node using
-    # max_tokens=64000 calls `client.messages.stream(...)` instead of `.create(...)`.
-    response = client.messages.create(
+    # max_tokens=64000 passes stream=True to call_claude (which then uses
+    # `client.messages.stream(...)` instead of `.create(...)`).
+    response = call_claude(state, "formulate_problem_node",
         model="claude-sonnet-5",
         max_tokens=16000,
         messages=[
@@ -255,7 +318,7 @@ def explore_prior_knowledge(state: SimulationState) -> dict:
 
     print("\n=== ENTER: explore_prior_knowledge ===", flush=True)
 
-    response = client.messages.create(
+    response = call_claude(state, "explore_prior_knowledge",
         model="claude-sonnet-5",
         max_tokens=16000,
         messages=[
@@ -385,7 +448,7 @@ def devise_strategy_node(state: SimulationState) -> dict:
     # budget on extended thinking alone before producing any visible text, for this
     # specific run's formulation/prior-knowledge content -- see extract_text's
     # docstring and the max_tokens-tiering comment in formulate_problem_node above.
-    with client.messages.stream(
+    response = call_claude(state, "devise_strategy_node", stream=True,
         model="claude-sonnet-5",
         max_tokens=64000,
         messages=[
@@ -414,8 +477,7 @@ def devise_strategy_node(state: SimulationState) -> dict:
                 Be precise and concrete.{feedback_block(state)}"""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     strategy = extract_text(response)
 
@@ -433,7 +495,7 @@ def discretize_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: discretize_node ===", flush=True)
 
-    response = client.messages.create(
+    response = call_claude(state, "discretize_node",
         model="claude-sonnet-5",
         max_tokens=16000,
         messages=[
@@ -479,7 +541,7 @@ def generate_code_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: generate_code_node ===", flush=True)
 
-    with client.messages.stream(
+    response = call_claude(state, "generate_code_node", stream=True,
         model="claude-sonnet-5",
         max_tokens=64000,
         messages=[
@@ -521,8 +583,7 @@ def generate_code_node(state: SimulationState) -> dict:
                 after the code block."""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
 
@@ -545,7 +606,7 @@ def choose_test_parameters_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: choose_test_parameters_node ===", flush=True)
 
-    response = client.messages.create(
+    response = call_claude(state, "choose_test_parameters_node",
         model="claude-sonnet-5",
         max_tokens=16000,
         messages=[
@@ -614,7 +675,7 @@ def devise_test_strategy_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: devise_test_strategy_node ===", flush=True)
 
-    with client.messages.stream(
+    response = call_claude(state, "devise_test_strategy_node", stream=True,
         model="claude-opus-5",
         max_tokens=64000,
         messages=[
@@ -687,8 +748,7 @@ def devise_test_strategy_node(state: SimulationState) -> dict:
                 directly as code.{feedback_block(state)}"""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     strategy_text = extract_text(response)
 
@@ -707,7 +767,7 @@ def generate_test_code_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: generate_test_code_node ===", flush=True)
 
-    with client.messages.stream(
+    response = call_claude(state, "generate_test_code_node", stream=True,
         model="claude-sonnet-5",
         max_tokens=64000,
         messages=[
@@ -765,8 +825,7 @@ def generate_test_code_node(state: SimulationState) -> dict:
                 before or after the code block, and do not redefine `solve`."""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     match = re.search(r"```python\s*\n(.*?)```", text, re.DOTALL)
@@ -1038,12 +1097,11 @@ def verify_results_node(state: SimulationState) -> dict:
         }
     )
 
-    with client.messages.stream(
+    response = call_claude(state, "verify_results_node", stream=True,
         model="claude-opus-5",
         max_tokens=64000,
         messages=[{"role": "user", "content": content}],
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     is_correct = bool(re.search(r"VERDICT\s*=\s*CORRECT\b", text))
@@ -1087,7 +1145,7 @@ def generate_plot_code_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: generate_plot_code_node ===", flush=True)
 
-    with client.messages.stream(
+    response = call_claude(state, "generate_plot_code_node", stream=True,
         model="claude-sonnet-5",
         max_tokens=64000,
         messages=[
@@ -1321,8 +1379,7 @@ def generate_plot_code_node(state: SimulationState) -> dict:
                 after the code block."""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     match = re.search(r"```python\s*\n(.*?)```", text, re.DOTALL)
@@ -1662,12 +1719,11 @@ def report_writer_node(state: SimulationState) -> dict:
         }
     )
 
-    with client.messages.stream(
+    response = call_claude(state, "report_writer_node", stream=True,
         model="claude-sonnet-5",
         max_tokens=64000,
         messages=[{"role": "user", "content": content}],
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     verdict_match = re.search(r"PLOTS_VERDICT\s*=\s*(OK|REPLOT)", text)
@@ -1933,6 +1989,8 @@ app = graph.compile(checkpointer=checkpointer)
 
 THREAD_ID = hashlib.sha256(problem_statement.encode("utf-8")).hexdigest()[:16]
 config = {"configurable": {"thread_id": THREAD_ID}}
+CALL_LOG_PATH = Path("runs") / THREAD_ID / "calls.jsonl"
+print(f"Logging every Claude call to {CALL_LOG_PATH}")
 
 existing = app.get_state(config)
 
