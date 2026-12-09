@@ -60,7 +60,7 @@ On `CORRECT`, `human_review_node` shows the verdict and asks a person to approve
 
 ## Example: the Stefan-type problem
 
-From `examples/pipeline_log.md`, the checks Agent 7 designed were:
+In an earlier run, the checks Agent 7 designed were (a run's own checks are recorded in `runs/<thread_id>/history.md`):
 
 | Check | What it verifies | Criterion |
 |---|---|---|

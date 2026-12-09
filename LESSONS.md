@@ -210,11 +210,16 @@ personal notebook to something shared or production-grade.
   regression can be bisected the same way a code regression would be.
 
 - **Invest in structured observability, not just print statements.** Progress
-  visibility here is `print("=== ENTER: node_name ===")` piped to a log file. That was
-  enough for a single interactive session but doesn't scale to monitoring many concurrent
-  runs, alerting on stuck/expensive runs, or answering "why did run #4821 take 3x longer
-  than usual" after the fact. A production system needs structured tracing (e.g.
-  something like LangSmith or an equivalent) with per-node latency/cost/outcome metrics.
+  visibility used to be `print("=== ENTER: node_name ===")` piped to a log file, plus an
+  end-of-run dump of each field's final value, which lost every earlier attempt. Each run
+  now writes two files under `runs/<thread_id>/`: `history.md`, every node's full output
+  (agents, code runs and human reviews) appended as each node finishes, so retries and
+  crashes stay visible; and `calls.jsonl`, the time, tokens, stop reason and errors of
+  every Claude call, summarized per node at the end of the run. That is enough to
+  reconstruct how a single run went wrong and how it was fixed. It still doesn't scale to
+  monitoring many concurrent runs or alerting on stuck/expensive runs. A production
+  system needs structured tracing (e.g. something like LangSmith or an equivalent) with
+  per-node latency/cost/outcome metrics across runs.
 
 - **Keep a human in the loop for consequential scientific claims.** The pipeline now has
   two human gates, one after the solver is judged correct and one after the plots are

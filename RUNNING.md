@@ -42,7 +42,7 @@ Things to know:
   ```
 
   `caffeinate` stops the Mac from sleeping only while the pipeline is running, then lets it sleep normally again. To keep the run alive if you close the terminal window, also run it inside `tmux` or `screen`.
-- **To keep a copy of the console output**, pipe it through `tee`. The prompts still work because your keyboard input is not redirected:
+- **To keep a copy of the console output**, pipe it through `tee`. Every step's output is already saved in `runs/<thread_id>/history.md`, so this is only for what appears on screen in addition, such as tracebacks and the `!!!` max_tokens warnings. The prompts still work because your keyboard input is not redirected:
 
   ```bash
   python -u -m research_and_development_agent.solver 2>&1 | tee run.log

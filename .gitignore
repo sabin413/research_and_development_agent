@@ -12,7 +12,6 @@ build/
 # runtime artifacts written by running the pipeline from the repo root
 /checkpoints.sqlite
 /checkpoints.sqlite.bak*
-/pipeline_log.md
 /simulation_code.py
 /plot_code.py
 /test_plots/
