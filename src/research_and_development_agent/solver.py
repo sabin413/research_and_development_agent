@@ -2020,6 +2020,13 @@ elif existing.values:
     result = existing.values
 else:
     print(f"No checkpoint found for this problem; starting a fresh run (thread {THREAD_ID}).")
+    # Same problem text after deleting the checkpoint DB -> same THREAD_ID -> same call log.
+    # Set the old log aside so the run summary below covers only this run's calls.
+    if CALL_LOG_PATH.exists():
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        archived = CALL_LOG_PATH.with_name(f"calls.{stamp}.jsonl")
+        CALL_LOG_PATH.rename(archived)
+        print(f"Moved the previous run's call log to {archived}")
     result = app.invoke(initial_state, config=config)
 
 _log_entries = []
@@ -2068,6 +2075,64 @@ else:
         "NOT VERIFIED",
         "Solver was not verified as correct within the retry budget. See feedback above.",
     )
+
+
+def build_run_summary(call_log_path, feedback_history) -> str:
+    """Markdown summary of this run: one row per node from the call log (in the order
+    nodes first ran), a totals row, and the verifier's verdict for each round."""
+    calls = []
+    if Path(call_log_path).exists():
+        with open(call_log_path) as f:
+            calls = [json.loads(line) for line in f if line.strip()]
+
+    lines = [f"Source: `{call_log_path}` ({len(calls)} Claude calls)", ""]
+    if calls:
+        rows = {}  # dicts keep insertion order -> nodes appear in the order they first ran
+        for c in calls:
+            r = rows.setdefault(c["node"], {"models": [], "calls": 0, "secs": 0.0, "in": 0,
+                                            "out": 0, "peak": 0, "limit": 0, "hits": 0,
+                                            "errors": 0})
+            if c["model"] not in r["models"]:
+                r["models"].append(c["model"])
+            r["calls"] += 1
+            r["secs"] += c["seconds"] or 0
+            r["in"] += c["input_tokens"] or 0
+            r["out"] += c["output_tokens"] or 0
+            r["peak"] = max(r["peak"], c["output_tokens"] or 0)
+            r["limit"] = max(r["limit"], c["max_tokens"] or 0)
+            r["hits"] += c["stop_reason"] == "max_tokens"
+            r["errors"] += c["error"] is not None
+
+        lines += [
+            "| Node | Model | Calls | Time (s) | Input tokens | Output tokens "
+            "| Largest output / limit | Hit limit | Errors |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for node, r in rows.items():
+            lines.append(
+                f"| {node} | {', '.join(r['models'])} | {r['calls']} | {r['secs']:,.0f} "
+                f"| {r['in']:,} | {r['out']:,} | {r['peak']:,} / {r['limit']:,} "
+                f"| {r['hits']} | {r['errors']} |"
+            )
+        t = {k: sum(r[k] for r in rows.values()) for k in ("calls", "secs", "in", "out", "hits", "errors")}
+        lines.append(
+            f"| **Total** | | **{t['calls']}** | **{t['secs']:,.0f}** | **{t['in']:,}** "
+            f"| **{t['out']:,}** | | **{t['hits']}** | **{t['errors']}** |"
+        )
+        lines += ["", "Time is time spent waiting on Claude, not including running "
+                  "generated code or human review."]
+
+    lines += ["", "**Verification rounds:**", ""]
+    if feedback_history:
+        for i, entry in enumerate(feedback_history, start=1):
+            target = entry.get("revisit_node")
+            lines.append(f"{i}. " + (f"INCORRECT, sent back to `{target}`" if target else "CORRECT"))
+    else:
+        lines.append("(no verification rounds recorded)")
+    return "\n".join(lines)
+
+
+print_step("RUN SUMMARY", build_run_summary(CALL_LOG_PATH, result.get("feedback_history", [])))
 
 # Consolidated, human-readable record of every step's output -- written unconditionally
 # (including when the run was never verified), so the full reasoning trail is available
