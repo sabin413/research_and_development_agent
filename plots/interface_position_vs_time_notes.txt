@@ -1,0 +1,2 @@
+Found 45 valid snapshots (out of 50 total; 5 skipped because phi[x=0] < 0.99) spanning t = 5.35 to t = 52.43, using domain length L = 22.27.
+The interface position x_f(t) is monotonically advancing, advancing from x_f = 1.767 to x_f = 6.536; the front propagation rate DECREASES at later times (mean early velocity ~0.1275, mean late velocity ~0.07508).

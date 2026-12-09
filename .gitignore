@@ -13,10 +13,8 @@ build/
 /checkpoints.sqlite
 /checkpoints.sqlite.bak*
 /pipeline_log.md
-/report.md
 /simulation_code.py
 /plot_code.py
-/plots/
 /test_plots/
 /logs/
 /runs/
