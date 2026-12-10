@@ -46,15 +46,6 @@ doesn't catch an empty result, and an empty-result check doesn't catch a technic
 non-empty but useless one. A pipeline that only checks "did it error" will confidently
 ship garbage that happens to run cleanly.
 
-### Adaptive/iterative algorithms need every failure direction enumerated explicitly
-
-The plot code's `t_final` search only knew how to shrink an over-long simulation window,
-because that was the only failure direction described in the prompt. It took a live run
-producing an all-empty plot to notice the missing "grow it if the front hasn't formed
-yet" branch. An LLM will faithfully implement exactly what's specified, gaps included —
-symmetric failure modes need symmetric instructions, not just the one you happened to
-think of first.
-
 ### LLMs default to the full ecosystem they were trained on, not the restricted subset your runtime actually supports
 
 A matplotlib `mathtext` crash (`\le` isn't recognized; only `\leq` is) is the textbook
@@ -81,13 +72,6 @@ unit-test pure routing functions against synthetic state — they caught two rea
 free before any money was spent on a live run. That discipline should be the default
 from the first line of orchestration code, not something backed into after a failure.
 
-### New infrastructure can retroactively expose latent bugs that were always there
-
-A stray `numpy.float64` sitting inside test-result data had probably been present since
-the very first test-generation run. It never mattered until checkpointing's stricter
-serializer touched that data and refused to serialize it. "It's worked fine so far" only
-means nothing strict has looked closely yet — it doesn't mean the data was actually
-correct.
 
 ### Keep independent review loops in independent memory/state channels
 
@@ -148,15 +132,11 @@ process need the same human check as its claims about the science.
 
 No single safeguard here was sufficient by itself. Reliability came from layering
 several partially-redundant checks — raw-data grounding, vision grounding, per-item
-fault isolation, symmetric adaptive search, honest self-reporting of limitations,
+fault isolation, honest self-reporting of limitations,
 cheap pre-flight validation, and human review gates — because each one only catches a
 specific failure mode.
 
 ## Other important lessons for reliable agentic systems, not learned from this project
-
-This project never got large enough, ran long enough, or handled untrusted-enough input
-to surface most of these — but they matter for taking an agentic system like this from a
-personal notebook to something shared or production-grade.
 
 - **Sandbox untrusted code execution.** Every solver/test/plot node here runs
   LLM-generated Python via a raw `exec()` in the same process, trusting that the problem
@@ -209,22 +189,3 @@ personal notebook to something shared or production-grade.
   last needs prompts under real version control with changelog discipline, so a
   regression can be bisected the same way a code regression would be.
 
-- **Invest in structured observability, not just print statements.** Progress
-  visibility used to be `print("=== ENTER: node_name ===")` piped to a log file, plus an
-  end-of-run dump of each field's final value, which lost every earlier attempt. Each run
-  now writes two files under `runs/<thread_id>/`: `history.md`, every node's full output
-  (agents, code runs and human reviews) appended as each node finishes, so retries and
-  crashes stay visible; and `calls.jsonl`, the time, tokens, stop reason and errors of
-  every Claude call, summarized per node at the end of the run. That is enough to
-  reconstruct how a single run went wrong and how it was fixed. It still doesn't scale to
-  monitoring many concurrent runs or alerting on stuck/expensive runs. A production
-  system needs structured tracing (e.g. something like LangSmith or an equivalent) with
-  per-node latency/cost/outcome metrics across runs.
-
-- **Keep a human in the loop for consequential scientific claims.** The pipeline now has
-  two human gates, one after the solver is judged correct and one after the plots are
-  made, and in the 2026-12-08 run the plot gate caught a solver bug that every automated
-  check had passed. The final report is still not gated, though, and it contained
-  overstated claims that had to be corrected by hand. Agentic self-verification raises
-  confidence; it doesn't replace expert sign-off on the final conclusions before they
-  are trusted for anything that matters.
