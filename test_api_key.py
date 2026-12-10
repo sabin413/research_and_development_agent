@@ -1,5 +1,6 @@
+# this tests if your api keys work
+
 import os
-#print(5)
 from dotenv import load_dotenv
 from anthropic import Anthropic
 
