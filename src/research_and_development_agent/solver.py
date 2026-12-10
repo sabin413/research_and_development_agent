@@ -45,7 +45,8 @@ Two design choices worth knowing before reading further:
 
 Run this file directly (`python solver.py`) to execute the pipeline end-to-end for
 `problem_statement` below. Outputs land in simulation_code.py, plot_code.py, report.md,
-pipeline_log.md, and the plots/ and test_plots/ directories.
+and the plots/ and test_plots/ directories; runs/<thread_id>/history.md logs every step's
+output (agents and human reviews) as it happens.
 """
 
 # In[1]:
@@ -56,17 +57,19 @@ from dotenv import load_dotenv
 from anthropic import Anthropic
 
 load_dotenv()
-api_key = os.getenv("ANTHROPIC_API_KEY")
+# All agents go through NASA's AskSage proxy instead of Anthropic's API directly.
+NASA_CHAT_BASE_URL = "https://api.asksage.ai.nasa.gov/server/anthropic"
+api_key = os.getenv("NASA_CHAT_API_KEY")
 
 if not api_key:
-    raise RuntimeError("ANTHROPIC_API_KEY is missing")
+    raise RuntimeError("NASA_CHAT_API_KEY is missing")
 
-client = Anthropic()
+client = Anthropic(api_key=api_key, base_url=NASA_CHAT_BASE_URL)
 
 def extract_text(response) -> str:
     """Return the first text block's content from a Messages API response.
 
-    Sonnet 5 runs adaptive thinking by default, so response.content[0] may be a
+    Sonnet 5.5 and Opus 5.5 always think (adaptive), so response.content[0] may be a
     ThinkingBlock rather than a TextBlock -- always find the text block explicitly."""
     for block in response.content:
         if block.type == "text":
@@ -75,6 +78,68 @@ def extract_text(response) -> str:
         f"No text block in response (stop_reason={response.stop_reason!r}); "
         f"content block types: {[b.type for b in response.content]}"
     )
+
+
+import json
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Where call_claude appends one JSON line per Claude call. Repointed to
+# runs/<THREAD_ID>/calls.jsonl in "5. Run it" once THREAD_ID is known, so a resumed run
+# keeps appending to the same file as the run it continues.
+CALL_LOG_PATH = Path("runs") / "calls.jsonl"
+
+
+def call_claude(state, node: str, *, stream: bool = False, **request):
+    """Make one Claude request and log what it cost, how long it took, and why it stopped.
+
+    `request` is passed through unchanged to client.messages.create (or .stream when
+    stream=True, required for high max_tokens), so call sites keep their model,
+    max_tokens and messages exactly as before. The log line is written even if the call
+    raises, so failed calls show up too."""
+    started = time.monotonic()
+    response, error = None, None
+    try:
+        if stream:
+            with client.messages.stream(**request) as s:
+                response = s.get_final_message()
+        else:
+            response = client.messages.create(**request)
+        return response
+    except Exception as e:
+        error = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        usage = getattr(response, "usage", None)
+        record = {
+            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "node": node,
+            "model": request.get("model"),
+            "max_tokens": request.get("max_tokens"),
+            "retry_count": state.get("retry_count", 0),
+            "plot_retry_count": state.get("plot_retry_count", 0),
+            "seconds": round(time.monotonic() - started, 2),
+            "stop_reason": getattr(response, "stop_reason", None),
+            "input_tokens": getattr(usage, "input_tokens", None),
+            "output_tokens": getattr(usage, "output_tokens", None),
+            "cache_creation_input_tokens": getattr(usage, "cache_creation_input_tokens", None),
+            "cache_read_input_tokens": getattr(usage, "cache_read_input_tokens", None),
+            # None if the AskSage proxy doesn't pass the request-id header through.
+            "request_id": getattr(response, "_request_id", None),
+            "error": error,
+        }
+        CALL_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with open(CALL_LOG_PATH, "a") as f:
+            f.write(json.dumps(record) + "\n")
+        # The failure in formulate_problem_node's comment (thinking using the whole budget)
+        # otherwise surfaces only as a crash in extract_text -- flag it here first.
+        if record["stop_reason"] == "max_tokens":
+            print(
+                f"!!! {node}: hit max_tokens={record['max_tokens']} "
+                f"(output_tokens={record['output_tokens']}) -- output may be cut off",
+                flush=True,
+            )
 
 
 # In[ ]:
@@ -213,9 +278,10 @@ def formulate_problem_node(state: SimulationState) -> dict:
     # doing multi-part structured analysis, or reviewing images need the 64000 headroom.
     # Separately, the Anthropic SDK requires streaming once max_tokens is high enough
     # that a request could plausibly run past 10 minutes -- that's why every node using
-    # max_tokens=64000 calls `client.messages.stream(...)` instead of `.create(...)`.
-    response = client.messages.create(
-        model="claude-sonnet-5",
+    # max_tokens=64000 passes stream=True to call_claude (which then uses
+    # `client.messages.stream(...)` instead of `.create(...)`).
+    response = call_claude(state, "formulate_problem_node",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -253,8 +319,8 @@ def explore_prior_knowledge(state: SimulationState) -> dict:
 
     print("\n=== ENTER: explore_prior_knowledge ===", flush=True)
 
-    response = client.messages.create(
-        model="claude-sonnet-5",
+    response = call_claude(state, "explore_prior_knowledge",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -383,8 +449,8 @@ def devise_strategy_node(state: SimulationState) -> dict:
     # budget on extended thinking alone before producing any visible text, for this
     # specific run's formulation/prior-knowledge content -- see extract_text's
     # docstring and the max_tokens-tiering comment in formulate_problem_node above.
-    with client.messages.stream(
-        model="claude-sonnet-5",
+    response = call_claude(state, "devise_strategy_node", stream=True,
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -412,8 +478,7 @@ def devise_strategy_node(state: SimulationState) -> dict:
                 Be precise and concrete.{feedback_block(state)}"""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     strategy = extract_text(response)
 
@@ -431,8 +496,8 @@ def discretize_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: discretize_node ===", flush=True)
 
-    response = client.messages.create(
-        model="claude-sonnet-5",
+    response = call_claude(state, "discretize_node",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -477,8 +542,8 @@ def generate_code_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: generate_code_node ===", flush=True)
 
-    with client.messages.stream(
-        model="claude-sonnet-5",
+    response = call_claude(state, "generate_code_node", stream=True,
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -519,8 +584,7 @@ def generate_code_node(state: SimulationState) -> dict:
                 after the code block."""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
 
@@ -543,8 +607,8 @@ def choose_test_parameters_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: choose_test_parameters_node ===", flush=True)
 
-    response = client.messages.create(
-        model="claude-sonnet-5",
+    response = call_claude(state, "choose_test_parameters_node",
+        model="claude-sonnet-5-5-gov",
         max_tokens=16000,
         messages=[
             {
@@ -557,6 +621,10 @@ def choose_test_parameters_node(state: SimulationState) -> dict:
 
                 Prior knowledge: {state["prior_knowledge"]}
 
+                Generated solver code (the PARAMETERS dict below is passed directly as
+                solve(**PARAMETERS), so it must match this function's signature):
+                {state["code"]}
+
                 For each free parameter:
                 1. Explain its physical or mathematical meaning within this problem.
                 2. State the range of values that would be reasonable given that meaning.
@@ -565,12 +633,24 @@ def choose_test_parameters_node(state: SimulationState) -> dict:
                    decouple the equations or trivialize the dynamics, and avoid extreme values
                    that stress numerical stability).
 
-                On the very last line, report all recommended parameter values in exactly this
-                format, with no other text on that line, using valid Python dict syntax with
-                parameter names as keys and plain numeric literals as values (e.g. 3.14159,
-                NOT an expression like np.pi -- no function calls, no arithmetic, no numpy/math
-                references):
-                PARAMETERS = {{"name": value, ...}}{feedback_block(state)}"""
+                On the very last line, report the recommended values in exactly this format,
+                with no other text on that line, using valid Python dict syntax:
+                PARAMETERS = {{"name": value, ...}}
+
+                Rules for that dict:
+                - Every key must be a keyword argument of `solve()` in the code above, spelled
+                  exactly as in its signature (for example, if the signature says `lam`, write
+                  "lam", not "lambda" or "λ"). Before writing the line, compare each key against
+                  the signature. Write "PARAMETERS =" only once, on that final line -- no
+                  drafts or earlier versions of it in your reasoning, since the first one found
+                  is the one used.
+                - Include only arguments `solve()` actually accepts. Descriptive choices that are
+                  not arguments (a relaxation factor the code hard-codes, a scheme name) belong in
+                  your reasoning above, not in the dict.
+                - Give values for the physical parameter(s) and for any numerical arguments
+                  (grid size, time step, end time, tolerances) that a sanity-check run needs.
+                - Values are plain numeric literals (e.g. 3.14159, NOT an expression like np.pi):
+                  no function calls, no arithmetic, no numpy/math references.{feedback_block(state)}"""
             }
         ]
     )
@@ -612,8 +692,9 @@ def devise_test_strategy_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: devise_test_strategy_node ===", flush=True)
 
-    with client.messages.stream(
-        model="claude-opus-5",
+    response = call_claude(state, "devise_test_strategy_node", stream=True,
+        model="claude-opus-5-5-gov",
+        output_config={"effort": "high"},  # Opus 5.5 defaults to medium; keep the depth Opus 5 ran at
         max_tokens=64000,
         messages=[
             {
@@ -685,8 +766,7 @@ def devise_test_strategy_node(state: SimulationState) -> dict:
                 directly as code.{feedback_block(state)}"""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     strategy_text = extract_text(response)
 
@@ -705,8 +785,8 @@ def generate_test_code_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: generate_test_code_node ===", flush=True)
 
-    with client.messages.stream(
-        model="claude-sonnet-5",
+    response = call_claude(state, "generate_test_code_node", stream=True,
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -722,7 +802,11 @@ def generate_test_code_node(state: SimulationState) -> dict:
                 Requirements:
                 1. Define a function `run_tests(solve, params)` where `solve` is the solver
                    function (already defined, do not redefine it) and `params` is a dict of
-                   the free parameter values to use as the baseline test case.
+                   the baseline parameter values to use as the test case. Before calling
+                   `solve`, check that every key of `params` is an argument of `solve`'s
+                   signature; if a key is spelled differently (e.g. "lambda" vs `lam`), map it
+                   to the signature's name explicitly rather than passing the dict through
+                   unchanged.
                 2. The function must run each verification strategy above, calling `solve`
                    as needed (e.g. at different resolutions, or with modified parameters for
                    limiting cases), and return a dict mapping each check's name to a dict with
@@ -763,8 +847,7 @@ def generate_test_code_node(state: SimulationState) -> dict:
                 before or after the code block, and do not redefine `solve`."""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     match = re.search(r"```python\s*\n(.*?)```", text, re.DOTALL)
@@ -1036,12 +1119,12 @@ def verify_results_node(state: SimulationState) -> dict:
         }
     )
 
-    with client.messages.stream(
-        model="claude-opus-5",
+    response = call_claude(state, "verify_results_node", stream=True,
+        model="claude-opus-5-5-gov",
+        output_config={"effort": "high"},  # Opus 5.5 defaults to medium; keep the depth Opus 5 ran at
         max_tokens=64000,
         messages=[{"role": "user", "content": content}],
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     is_correct = bool(re.search(r"VERDICT\s*=\s*CORRECT\b", text))
@@ -1085,8 +1168,8 @@ def generate_plot_code_node(state: SimulationState) -> dict:
 
     print("\n=== ENTER: generate_plot_code_node ===", flush=True)
 
-    with client.messages.stream(
-        model="claude-sonnet-5",
+    response = call_claude(state, "generate_plot_code_node", stream=True,
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[
             {
@@ -1319,8 +1402,7 @@ def generate_plot_code_node(state: SimulationState) -> dict:
                 after the code block."""
             }
         ]
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     match = re.search(r"```python\s*\n(.*?)```", text, re.DOTALL)
@@ -1660,12 +1742,11 @@ def report_writer_node(state: SimulationState) -> dict:
         }
     )
 
-    with client.messages.stream(
-        model="claude-sonnet-5",
+    response = call_claude(state, "report_writer_node", stream=True,
+        model="claude-sonnet-5-5-gov",
         max_tokens=64000,
         messages=[{"role": "user", "content": content}],
-    ) as stream:
-        response = stream.get_final_message()
+    )
 
     text = extract_text(response)
     verdict_match = re.search(r"PLOTS_VERDICT\s*=\s*(OK|REPLOT)", text)
@@ -1931,6 +2012,39 @@ app = graph.compile(checkpointer=checkpointer)
 
 THREAD_ID = hashlib.sha256(problem_statement.encode("utf-8")).hexdigest()[:16]
 config = {"configurable": {"thread_id": THREAD_ID}}
+RUN_DIR = Path("runs") / THREAD_ID
+CALL_LOG_PATH = RUN_DIR / "calls.jsonl"
+HISTORY_PATH = RUN_DIR / "history.md"
+print(f"Logging every step to {HISTORY_PATH} and every Claude call to {CALL_LOG_PATH}")
+
+
+def run_and_log(graph_input):
+    """Run (or resume) the graph, appending each node's output to HISTORY_PATH the moment
+    that node finishes -- every agent, code run and human review, retries included, in
+    the order they happened. A crash still leaves everything up to it in the file."""
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    with open(HISTORY_PATH, "a") as f:
+        f.write(f"\n# Run {'resumed' if graph_input is None else 'started'} "
+                f"{datetime.now():%Y-%m-%d %H:%M:%S}\n")
+        try:
+            for update in app.stream(graph_input, config=config, stream_mode="updates"):
+                for node, output in update.items():
+                    f.write(f"\n## {node}  ({datetime.now():%H:%M:%S})\n\n")
+                    output = output or {}
+                    other = {str(v) for k, v in output.items() if k != "messages"}
+                    for field, value in output.items():
+                        # Agents return their text twice (own field + messages): show it once.
+                        if field == "messages":
+                            if all(str(m) in other for m in value):
+                                continue
+                            value = "\n\n".join(str(m) for m in value)
+                        f.write(f"**{field}:**\n\n{value}\n\n")
+                    f.flush()
+        except BaseException as e:
+            f.write(f"\n## Run stopped  ({datetime.now():%H:%M:%S}): {type(e).__name__}: {e}\n")
+            raise
+    return app.get_state(config).values
+
 
 existing = app.get_state(config)
 
@@ -1950,7 +2064,7 @@ if existing.next:
         f"Resuming checkpointed run (thread {THREAD_ID}); "
         f"pending node(s): {existing.next} -- skipping already-completed nodes."
     )
-    result = app.invoke(None, config=config)
+    result = run_and_log(None)
 elif existing.values:
     print(
         f"Found a COMPLETED checkpointed run for this exact problem text (thread "
@@ -1960,63 +2074,90 @@ elif existing.values:
     result = existing.values
 else:
     print(f"No checkpoint found for this problem; starting a fresh run (thread {THREAD_ID}).")
-    result = app.invoke(initial_state, config=config)
-
-_log_entries = []
-
-def print_step(title, content):
-    print("\n" + "=" * 70)
-    print(title)
-    print("=" * 70)
-    print(content)
-    _log_entries.append((title, content))
-
-print_step("PROBLEM STATEMENT", result["problem"])
-print_step("STEP 1 - FORMULATION", result["formulation"])
-print_step("STEP 2 - PRIOR KNOWLEDGE", result["prior_knowledge"])
-print_step("STEP 3 - STRATEGY", result["strategy"])
-print_step("STEP 4 - DISCRETIZATION", result["discritized"])
-print_step("STEP 5 - SOLVER CODE", result["code"])
-print_step("STEP 6 - PARAMETER REASONING", result["parameter_reasoning"])
-print_step("STEP 6b - TEST PARAMETERS (chosen)", result["test_parameters"])
-print_step("STEP 6c - TEST PARAMETERS ERROR (if any)", result["test_parameters_error"] or "(none)")
-print_step("STEP 7 - TEST STRATEGY", result["test_strategy"])
-print_step("STEP 8 - TEST CODE", result["test_code"])
-print_step("STEP 9 - TEST RESULTS", result["test_results"])
-print_step("STEP 9a - SOLVER CODE EXECUTION ERROR (if any)", result["code_execution_error"] or "(none)")
-print_step("STEP 9b - TEST EXECUTION ERROR (if any)", result["test_execution_error"] or "(none)")
-print_step("STEP 9c - VERIFICATION PLOT PATHS", result["test_plot_paths"])
-print_step("STEP 10 - VERIFICATION FEEDBACK (senior researcher)", result["feedback"])
-print_step("RETRY COUNT", result["retry_count"])
-print_step("IS CORRECT", result["is_correct"])
+    # Same problem text after deleting the checkpoint DB -> same THREAD_ID -> same run folder.
+    # Set the previous run's logs aside so these files cover only this run.
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    for old in (CALL_LOG_PATH, HISTORY_PATH):
+        if old.exists():
+            archived = old.with_name(f"{old.stem}.{stamp}{old.suffix}")
+            old.rename(archived)
+            print(f"Moved the previous run's {old.name} to {archived}")
+    result = run_and_log(initial_state)
 
 if result["is_correct"]:
-    print_step("STEP 11 - PLOT CODE", result["plot_code"])
-    print_step("STEP 12 - PLOTS SAVED", result["plot_paths"])
-    print_step("STEP 12b - PLOT RETRY COUNT", result["plot_retry_count"])
-    print_step("STEP 12c - PLOT FEEDBACK (if a replot was requested)", result["plot_feedback"] or "(none)")
-    print_step("STEP 14 - REPORT", result["report"])
-    print_step("STEP 15 - REPORT PATH", result["report_path"])
-
     with open("simulation_code.py", "w") as f:
         f.write(result["code"])
     with open("plot_code.py", "w") as f:
         f.write(result["plot_code"])
-    print_step("STEP 13 - SAVED FILES", "Wrote simulation_code.py and plot_code.py")
+    print("\nVerified. Wrote simulation_code.py, plot_code.py and report.md.")
 else:
-    print_step(
-        "NOT VERIFIED",
-        "Solver was not verified as correct within the retry budget. See feedback above.",
-    )
+    print(f"\nNOT VERIFIED within the retry budget. See the verifier's reasoning in {HISTORY_PATH}.")
 
-# Consolidated, human-readable record of every step's output -- written unconditionally
-# (including when the run was never verified), so the full reasoning trail is available
-# without having to re-run the pipeline just to see what happened.
-with open("pipeline_log.md", "w") as f:
-    f.write(f"# Pipeline run log\n\nThread ID: {THREAD_ID}\n\n")
-    for title, content in _log_entries:
-        f.write(f"## {title}\n\n{content}\n\n")
-print("\nWrote pipeline_log.md (consolidated log of every step's output).")
+
+def build_run_summary(call_log_path, feedback_history) -> str:
+    """Markdown summary of this run: one row per node from the call log (in the order
+    nodes first ran), a totals row, and the verifier's verdict for each round."""
+    calls = []
+    if Path(call_log_path).exists():
+        with open(call_log_path) as f:
+            calls = [json.loads(line) for line in f if line.strip()]
+
+    lines = [f"Source: `{call_log_path}` ({len(calls)} Claude calls)", ""]
+    if calls:
+        rows = {}  # dicts keep insertion order -> nodes appear in the order they first ran
+        for c in calls:
+            r = rows.setdefault(c["node"], {"models": [], "calls": 0, "secs": 0.0, "in": 0,
+                                            "out": 0, "peak": 0, "limit": 0, "hits": 0,
+                                            "errors": 0})
+            if c["model"] not in r["models"]:
+                r["models"].append(c["model"])
+            r["calls"] += 1
+            r["secs"] += c["seconds"] or 0
+            r["in"] += c["input_tokens"] or 0
+            r["out"] += c["output_tokens"] or 0
+            r["peak"] = max(r["peak"], c["output_tokens"] or 0)
+            r["limit"] = max(r["limit"], c["max_tokens"] or 0)
+            r["hits"] += c["stop_reason"] == "max_tokens"
+            r["errors"] += c["error"] is not None
+
+        lines += [
+            "| Node | Model | Calls | Time (s) | Input tokens | Output tokens "
+            "| Largest output / limit | Hit limit | Errors |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        ]
+        for node, r in rows.items():
+            lines.append(
+                f"| {node} | {', '.join(r['models'])} | {r['calls']} | {r['secs']:,.0f} "
+                f"| {r['in']:,} | {r['out']:,} | {r['peak']:,} / {r['limit']:,} "
+                f"| {r['hits']} | {r['errors']} |"
+            )
+        t = {k: sum(r[k] for r in rows.values()) for k in ("calls", "secs", "in", "out", "hits", "errors")}
+        lines.append(
+            f"| **Total** | | **{t['calls']}** | **{t['secs']:,.0f}** | **{t['in']:,}** "
+            f"| **{t['out']:,}** | | **{t['hits']}** | **{t['errors']}** |"
+        )
+        lines += ["", "Time is time spent waiting on Claude, not including running "
+                  "generated code or human review."]
+
+    lines += ["", "**Verification rounds:**", ""]
+    if feedback_history:
+        for i, entry in enumerate(feedback_history, start=1):
+            target = entry.get("revisit_node")
+            # human_review_node writes into the same history as the verifier; tell them apart.
+            who = (" (human reviewer)"
+                   if str(entry.get("feedback", "")).startswith("Human reviewer") else "")
+            lines.append(f"{i}. " + (f"INCORRECT{who}, sent back to `{target}`" if target else "CORRECT"))
+    else:
+        lines.append("(no verification rounds recorded)")
+    return "\n".join(lines)
+
+
+summary = build_run_summary(CALL_LOG_PATH, result.get("feedback_history", []))
+print("\n" + summary)
+if not (existing.values and not existing.next):  # the graph ran now (not a reused result)
+    with open(HISTORY_PATH, "a") as f:
+        f.write(f"\n# Run summary\n\n{summary}\n")
+    print(f"\nFull step-by-step log: {HISTORY_PATH}")
 
 
 # In[ ]:

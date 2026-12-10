@@ -1,0 +1,1 @@
+173 valid snapshots (φ at x=0 ≥ 0.99) were found out of 201, spanning t = 4.738 to 33.75 (time-range ratio 7.12, t_final = 33.75, domain L = 13). The interface moved from x = 1.61 to x = 5.175: monotonic non-decreasing advance. Snapshots where φ at x=0 < 0.99 or no point has φ ≤ 0.5 are omitted.
