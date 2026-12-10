@@ -1,6 +1,6 @@
 # research-and-development-agent
 
-An agentic LangGraph pipeline that formulates, researches, discretizes, solves, verifies, plots and reports on a numerical PDE problem end to end. It has 15 nodes: 11 Claude agents, 2 nodes that run the generated code, and 2 human review steps where you approve or reject the work.
+An agentic LangGraph pipeline that formulates, researches, discretizes, solves, verifies, plots and reports on a numerical PDE problem end to end. It has 15 nodes with 2 loops for iterative correction: 11 Claude agents, 2 nodes that run the generated code, and 2 human review steps where you approve or reject the work.
 
 See `examples/` for a full finished run (solver code, plots and the generated report).
 
